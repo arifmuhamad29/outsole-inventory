@@ -63,9 +63,10 @@ export default function ToolingPage() {
 
   const fetchData = async () => {
     try {
-      const data = await getToolingModels()
-      setModels(data as ShoeModelWithTooling[])
-      setFilteredModels(data as ShoeModelWithTooling[])
+      const data = (await getToolingModels()) as ShoeModelWithTooling[]
+      setModels(data)
+      setFilteredModels(data)
+      setSelectedModel((prev) => (prev ? data.find((m) => m.id === prev.id) || null : null))
     } catch (error) {
       console.error("Failed to load tooling models", error)
     } finally {
@@ -268,7 +269,7 @@ export default function ToolingPage() {
                               className={`gap-2 border-slate-300 text-slate-700 hover:bg-slate-100 ${isExpanded ? "bg-slate-200" : ""}`}
                             >
                               <ListChecks className="w-4 h-4" />
-                              {isExpanded ? "Tutup Checklist" : (canEdit ? "Kelola Checklist" : "Lihat Checklist")}
+                              {isExpanded ? "Tutup Checklist" : "Lihat Checklist"}
                             </Button>
                             {canEdit && (
                               <Button
@@ -294,7 +295,8 @@ export default function ToolingPage() {
                               <ToolingDrawer 
                                 model={selectedModel} 
                                 isOpen={true} 
-                                onClose={handleCloseDrawer} 
+                                onClose={handleCloseDrawer}
+                                onSaved={fetchData}
                                 isReadOnly={!canEdit}
                               />
                             </div>

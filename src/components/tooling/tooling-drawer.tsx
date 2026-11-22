@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useState, useTransition, useEffect } from "react"
+import React, { useState, useTransition, useEffect, useCallback } from "react"
 import { format, isBefore, startOfDay } from "date-fns"
 import { updateModelToolingAction } from "@/app/actions/tooling"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -22,7 +22,7 @@ import {
 } from "@/components/ui/select"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
-import { Loader2, Save, X, Plus, Trash2, GripVertical } from "lucide-react"
+import { Loader2, Save, X, Plus, Trash2, GripVertical, Pencil } from "lucide-react"
 import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors, DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
@@ -59,6 +59,7 @@ interface ToolingDrawerProps {
   model: ShoeModelWithTooling | null
   isOpen: boolean
   onClose: () => void
+  onSaved?: () => void
   isReadOnly?: boolean
 }
 
@@ -134,9 +135,11 @@ function SortableDragHandle() {
   )
 }
 
-export function ToolingDrawer({ model, isOpen, onClose, isReadOnly = false }: ToolingDrawerProps) {
-  const [activeTab, setActiveTab] = useState("FSR")
+export function ToolingDrawer({ model, isOpen, onClose, onSaved, isReadOnly = false }: ToolingDrawerProps) {
+  const [activeTab, setActiveTab] = useState("MST")
+  const [isEditing, setIsEditing] = useState(false)
   const [isPending, startTransition] = useTransition()
+  const viewOnly = isReadOnly || !isEditing
   
   // Form State
   const [phaseData, setPhaseData] = useState<Record<string, { qty: string, size: string, orderDate: string, targetETA: string, actualETA: string, status: string, remark: string }>>({})
@@ -178,59 +181,67 @@ export function ToolingDrawer({ model, isOpen, onClose, isReadOnly = false }: To
     }
   }
 
-  // Initialize state when model changes
+  const initializeFromModel = useCallback((targetModel: ShoeModelWithTooling) => {
+    const newPhaseData: Record<string, { qty: string, size: string, orderDate: string, targetETA: string, actualETA: string, status: string, remark: string }> = {}
+    const newItemNames: Record<string, string> = {}
+    const newLocalItems: Item[] = []
+
+    targetModel.toolingItems.forEach(item => {
+      newItemNames[item.id] = item.name || ""
+      
+      const phasesCopy = [...item.phases]
+      const requiredPhases = ["MST", "EXTREME", "FSR"]
+      
+      requiredPhases.forEach(pt => {
+        let phase = phasesCopy.find(p => p.phaseType === pt)
+        if (!phase) {
+          phase = {
+            id: `virtual-phase-${item.id}-${pt}`,
+            phaseType: pt,
+            qty: null, size: null, orderDate: null, targetETA: null, actualETA: null, status: "ON PROCESS", remark: null
+          }
+          phasesCopy.push(phase)
+        }
+        
+        newPhaseData[phase.id] = {
+          qty: phase.qty || "",
+          size: phase.size || "",
+          orderDate: formatDateForInput(phase.orderDate),
+          targetETA: formatDateForInput(phase.targetETA),
+          actualETA: formatDateForInput(phase.actualETA),
+          status: phase.status,
+          remark: phase.remark ?? item.remark ?? "",
+        }
+      })
+      
+      newLocalItems.push({ ...item, phases: phasesCopy })
+    })
+    
+    setLocalItems(newLocalItems)
+    setPhaseData(newPhaseData)
+    setItemNames(newItemNames)
+    setNewItemsList([]) // reset new items
+    setDeletedItemsList([]) // reset deleted items
+
+    const bottomIds = targetModel.toolingItems.filter(i => i.category === "BOTTOM TOOLING").map(i => i.id)
+    const assemblyIds = targetModel.toolingItems.filter(i => i.category === "ASSEMBLY TOOLING").map(i => i.id)
+    setOrderedItemIds({
+      "BOTTOM TOOLING": bottomIds,
+      "ASSEMBLY TOOLING": assemblyIds
+    })
+  }, [])
+
+  // Reset edit mode when switching to a different model
+  useEffect(() => {
+    setIsEditing(false)
+  }, [model?.id])
+
+  // Initialize state when model data changes
   useEffect(() => {
     if (model) {
-      const newPhaseData: typeof phaseData = {}
-      const newItemNames: typeof itemNames = {}
-      
-      const newLocalItems: Item[] = []
-
-      model.toolingItems.forEach(item => {
-        newItemNames[item.id] = item.name || ""
-        
-        const phasesCopy = [...item.phases]
-        const requiredPhases = ["MST", "EXTREME", "FSR"]
-        
-        requiredPhases.forEach(pt => {
-          let phase = phasesCopy.find(p => p.phaseType === pt)
-          if (!phase) {
-            phase = {
-              id: `virtual-phase-${item.id}-${pt}`,
-              phaseType: pt,
-              qty: null, size: null, orderDate: null, targetETA: null, actualETA: null, status: "ON PROCESS", remark: null
-            }
-            phasesCopy.push(phase)
-          }
-          
-          newPhaseData[phase.id] = {
-            qty: phase.qty || "",
-            size: phase.size || "",
-            orderDate: formatDateForInput(phase.orderDate),
-            targetETA: formatDateForInput(phase.targetETA),
-            actualETA: formatDateForInput(phase.actualETA),
-            status: phase.status,
-            remark: phase.remark ?? item.remark ?? "",
-          }
-        })
-        
-        newLocalItems.push({ ...item, phases: phasesCopy })
-      })
-      
-      setLocalItems(newLocalItems)
-      setPhaseData(newPhaseData)
-      setItemNames(newItemNames)
-      setNewItemsList([]) // reset new items
-      setDeletedItemsList([]) // reset deleted items
-
-      const bottomIds = model.toolingItems.filter(i => i.category === "BOTTOM TOOLING").map(i => i.id)
-      const assemblyIds = model.toolingItems.filter(i => i.category === "ASSEMBLY TOOLING").map(i => i.id)
-      setOrderedItemIds({
-        "BOTTOM TOOLING": bottomIds,
-        "ASSEMBLY TOOLING": assemblyIds
-      })
+      initializeFromModel(model)
     }
-  }, [model])
+  }, [model, initializeFromModel])
 
   if (!model || !isOpen) return null
 
@@ -421,7 +432,12 @@ export function ToolingDrawer({ model, isOpen, onClose, isReadOnly = false }: To
     startTransition(async () => {
       const res = await updateModelToolingAction(model.id, payload)
       if (res.success) {
-        onClose() 
+        setIsEditing(false)
+        if (onSaved) {
+          onSaved()
+        } else {
+          onClose()
+        }
       } else {
         alert(res.message)
       }
@@ -447,7 +463,7 @@ export function ToolingDrawer({ model, isOpen, onClose, isReadOnly = false }: To
         <div className="mb-6">
           <div className="flex items-center justify-between mb-2">
             <h3 className="font-semibold text-base">{category}</h3>
-            {!isReadOnly && (
+            {!viewOnly && (
               <Button 
                 variant="outline" 
                 size="sm" 
@@ -463,7 +479,7 @@ export function ToolingDrawer({ model, isOpen, onClose, isReadOnly = false }: To
           <Table className="text-xs sm:text-sm">
             <TableHeader className="bg-slate-50">
               <TableRow>
-                {!isReadOnly && <TableHead className="w-[30px]"></TableHead>}
+                {!viewOnly && <TableHead className="w-[30px]"></TableHead>}
                 <TableHead className="w-[200px]">Tooling Name</TableHead>
                 <TableHead>Qty</TableHead>
                 <TableHead>Size</TableHead>
@@ -472,14 +488,14 @@ export function ToolingDrawer({ model, isOpen, onClose, isReadOnly = false }: To
                 <TableHead>Actual ETA</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Remark</TableHead>
-                {!isReadOnly && <TableHead className="w-[50px] text-center">Hapus</TableHead>}
+                {!viewOnly && <TableHead className="w-[50px] text-center">Hapus</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
               <SortableContext items={items.map(i => i.id)} strategy={verticalListSortingStrategy}>
                 {items.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={isReadOnly ? 8 : 10} className="text-center text-slate-500 py-6">
+                  <TableCell colSpan={viewOnly ? 8 : 10} className="text-center text-slate-500 py-6">
                     Belum ada data untuk kategori ini.
                   </TableCell>
                 </TableRow>
@@ -500,13 +516,13 @@ export function ToolingDrawer({ model, isOpen, onClose, isReadOnly = false }: To
 
                 return (
                   <SortableRow key={item.id} id={item.id} className={isOverdue ? "bg-red-50/50 hover:bg-red-50" : ""}>
-                    {!isReadOnly && (
+                    {!viewOnly && (
                       <TableCell className="px-1 text-center">
                         <SortableDragHandle />
                       </TableCell>
                     )}
                     <TableCell className="font-medium min-w-[200px]">
-                      {isReadOnly ? (
+                      {viewOnly ? (
                         <span className="text-slate-900">{currentName || "-"}</span>
                       ) : (
                         <Input 
@@ -518,7 +534,7 @@ export function ToolingDrawer({ model, isOpen, onClose, isReadOnly = false }: To
                       )}
                     </TableCell>
                     <TableCell>
-                      {isReadOnly ? (
+                      {viewOnly ? (
                         <span className="text-slate-600">{currentPhase.qty || "-"}</span>
                       ) : (
                         <Input 
@@ -530,7 +546,7 @@ export function ToolingDrawer({ model, isOpen, onClose, isReadOnly = false }: To
                       )}
                     </TableCell>
                     <TableCell>
-                      {isReadOnly ? (
+                      {viewOnly ? (
                         <span className="text-slate-600">{currentPhase.size || "-"}</span>
                       ) : (
                         <Input 
@@ -542,7 +558,7 @@ export function ToolingDrawer({ model, isOpen, onClose, isReadOnly = false }: To
                       )}
                     </TableCell>
                     <TableCell>
-                      {isReadOnly ? (
+                      {viewOnly ? (
                         <span className="text-slate-600">{formatDateForDisplay(currentPhase.orderDate)}</span>
                       ) : (
                         <Input 
@@ -554,7 +570,7 @@ export function ToolingDrawer({ model, isOpen, onClose, isReadOnly = false }: To
                       )}
                     </TableCell>
                     <TableCell>
-                      {isReadOnly ? (
+                      {viewOnly ? (
                         <span className={`text-slate-600 font-medium ${isOverdue ? "text-red-600" : ""}`}>
                           {formatDateForDisplay(currentPhase.targetETA)}
                         </span>
@@ -568,7 +584,7 @@ export function ToolingDrawer({ model, isOpen, onClose, isReadOnly = false }: To
                       )}
                     </TableCell>
                     <TableCell>
-                      {isReadOnly ? (
+                      {viewOnly ? (
                         <span className="text-slate-600">{formatDateForDisplay(currentPhase.actualETA)}</span>
                       ) : (
                         <Input 
@@ -580,7 +596,7 @@ export function ToolingDrawer({ model, isOpen, onClose, isReadOnly = false }: To
                       )}
                     </TableCell>
                     <TableCell>
-                      {isReadOnly ? (
+                      {viewOnly ? (
                         <StatusBadge status={currentPhase.status} />
                       ) : (
                         <Select
@@ -600,7 +616,7 @@ export function ToolingDrawer({ model, isOpen, onClose, isReadOnly = false }: To
                       )}
                     </TableCell>
                     <TableCell>
-                      {isReadOnly ? (
+                      {viewOnly ? (
                         <span className="text-slate-600 max-w-[200px] truncate block" title={currentRemark || ""}>
                           {currentRemark || "-"}
                         </span>
@@ -613,7 +629,7 @@ export function ToolingDrawer({ model, isOpen, onClose, isReadOnly = false }: To
                         />
                       )}
                     </TableCell>
-                    {!isReadOnly && (
+                    {!viewOnly && (
                       <TableCell className="text-center px-1">
                         <Button
                           variant="ghost"
@@ -642,17 +658,46 @@ export function ToolingDrawer({ model, isOpen, onClose, isReadOnly = false }: To
     <div className="w-full bg-slate-50 shadow-inner p-6 flex flex-col border-b border-gray-200">
       <div className="flex items-center justify-between mb-6 pb-2 border-b">
         <div>
-          <h2 className="text-xl font-semibold flex items-center gap-2">
-            Kelola Checklist: {model.name}
+          <h2 className="text-xl font-semibold flex items-center gap-2 uppercase">
+            {viewOnly ? `Detail Checklist: ${model.name}` : `Kelola Checklist: ${model.name}`}
+            {!viewOnly && (
+              <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-200 text-xs font-medium normal-case">
+                Mode Edit
+              </Badge>
+            )}
             {isPending && <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />}
           </h2>
           <p className="text-sm text-slate-500 mt-1">
             Last updated: {format(new Date(model.lastUpdated), "dd MMM yyyy, HH:mm")}
           </p>
         </div>
-        <Button variant="ghost" size="icon" onClick={onClose} className="rounded-full">
-          <X className="w-5 h-5 text-slate-500" />
-        </Button>
+        <div className="flex items-center gap-1.5">
+          {!isReadOnly && (
+            <Button
+              variant={isEditing ? "secondary" : "outline"}
+              size="icon"
+              onClick={() => {
+                if (isEditing) {
+                  initializeFromModel(model)
+                  setIsEditing(false)
+                } else {
+                  setIsEditing(true)
+                }
+              }}
+              title={isEditing ? "Batal Edit (Kembali ke Tampilan Baca)" : "Edit Checklist"}
+              className={`rounded-full h-9 w-9 transition-colors ${
+                isEditing
+                  ? "bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200"
+                  : "bg-white text-slate-700 border-slate-300 hover:bg-slate-100 shadow-2xs"
+              }`}
+            >
+              <Pencil className="w-4 h-4" />
+            </Button>
+          )}
+          <Button variant="ghost" size="icon" onClick={onClose} className="rounded-full h-9 w-9" title="Tutup">
+            <X className="w-5 h-5 text-slate-500" />
+          </Button>
+        </div>
       </div>
 
       <div className="w-full">
@@ -680,8 +725,19 @@ export function ToolingDrawer({ model, isOpen, onClose, isReadOnly = false }: To
         </Tabs>
       </div>
 
-      {!isReadOnly && (
-        <div className="pt-6 mt-4 border-t flex justify-end">
+      {!viewOnly && (
+        <div className="pt-6 mt-4 border-t flex items-center justify-end gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              initializeFromModel(model)
+              setIsEditing(false)
+            }}
+            disabled={isPending}
+          >
+            Batal
+          </Button>
           <Button onClick={handleSave} disabled={isPending} className="w-full sm:w-auto gap-2">
             {isPending ? <Loader2 className="w-5 h-5 animate-spin" /> : <Save className="w-5 h-5" />}
             Simpan Semua Perubahan
