@@ -4,7 +4,7 @@ import { auth } from "@/lib/auth"
 import prisma from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
 
-export type LabStage = "MST" | "EXTREME" | "FSR"
+export type LabStage = "MST" | "EXTREME" | "FSR" | "OTHER"
 
 export type LabTestHistoryRecord = {
   id: string
@@ -29,6 +29,7 @@ export type LabTestRecord = {
   id: string
   model: string
   size: string
+  qty: number
   stage: string
   currentRound: number
   handoverStatus: string
@@ -59,7 +60,79 @@ export type LabTestActorCapabilities = {
   actorRole: string
 }
 
-const ALLOWED_STAGES: readonly LabStage[] = ["MST", "EXTREME", "FSR"]
+const ALLOWED_STAGES: readonly LabStage[] = ["MST", "EXTREME", "FSR", "OTHER"]
+
+function toWibYyyyMmDd(d: Date): string {
+  return d.toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" })
+}
+
+function formatWibDateOnly(d: Date): string {
+  return d.toLocaleDateString("id-ID", {
+    timeZone: "Asia/Jakarta",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  })
+}
+
+function resolveHandoverDate(
+  handoverDate?: string,
+  now = new Date()
+): { date: Date; isCustomDate: boolean; formattedDate: string; error?: string } {
+  const todayWib = toWibYyyyMmDd(now)
+  const trimmed = (handoverDate || "").trim()
+
+  if (!trimmed) {
+    return {
+      date: now,
+      isCustomDate: false,
+      formattedDate: formatWibDateOnly(now),
+    }
+  }
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return {
+      date: now,
+      isCustomDate: false,
+      formattedDate: formatWibDateOnly(now),
+      error: "Format tanggal penyerahan tidak valid.",
+    }
+  }
+
+  if (trimmed === todayWib) {
+    return {
+      date: now,
+      isCustomDate: false,
+      formattedDate: formatWibDateOnly(now),
+    }
+  }
+
+  const parsed = new Date(`${trimmed}T12:00:00+07:00`)
+  if (isNaN(parsed.getTime()) || toWibYyyyMmDd(parsed) !== trimmed) {
+    return {
+      date: now,
+      isCustomDate: false,
+      formattedDate: formatWibDateOnly(now),
+      error: "Tanggal penyerahan tidak valid.",
+    }
+  }
+
+  return {
+    date: parsed,
+    isCustomDate: true,
+    formattedDate: formatWibDateOnly(parsed),
+  }
+}
+
+function composeHandoverHistoryNote(
+  cleanNote: string | null,
+  isCustomDate: boolean,
+  formattedDate: string
+): string | null {
+  if (!isCustomDate) return cleanNote
+  const prefix = `[Tgl Serah: ${formattedDate}]`
+  return cleanNote ? `${prefix} ${cleanNote}` : prefix
+}
 
 async function getAuthenticatedActor() {
   const session = await auth()
@@ -219,6 +292,7 @@ export async function getLabTestDataAction(): Promise<{
       id: item.id,
       model: item.model,
       size: item.size,
+      qty: item.qty,
       stage: item.stage,
       currentRound: item.currentRound,
       handoverStatus: item.handoverStatus,
@@ -280,8 +354,9 @@ export async function getLabTestDataAction(): Promise<{
 export async function createLabTestAction(input: {
   model: string
   stage: string
-  sizes: string[]
+  entries: { size: string; qty: number }[]
   handoverImmediately?: boolean
+  handoverDate?: string
   handoverNote?: string
 }) {
   try {
@@ -303,24 +378,52 @@ export async function createLabTestAction(input: {
 
     const cleanStage = normalizeStage(input.stage || "")
     if (!cleanStage) {
-      return { success: false, message: "Stage tidak valid. Pilih MST, EXTREME, atau FSR." }
+      return { success: false, message: "Stage tidak valid. Pilih MST, EXTREME, FSR, atau OTHER." }
     }
 
-    const cleanSizes = Array.from(
-      new Set(
-        (input.sizes || [])
-          .map((s) => s.trim().toUpperCase())
-          .filter((s) => s.length > 0)
-      )
-    )
-
-    if (cleanSizes.length === 0) {
-      return { success: false, message: "Minimal 1 Size wajib diisi." }
+    const rawEntries = Array.isArray(input.entries) ? input.entries : []
+    if (rawEntries.length === 0) {
+      return { success: false, message: "Minimal 1 baris Size & Jumlah wajib diisi." }
     }
+
+    const cleanEntries: { size: string; qty: number }[] = []
+    const seenSizes = new Set<string>()
+    const dupInputSizes = new Set<string>()
+
+    for (const entry of rawEntries) {
+      const sz = (entry.size || "").trim().toUpperCase()
+      const q = Math.floor(Number(entry.qty))
+
+      if (!sz) {
+        return { success: false, message: "Semua kolom Size wajib diisi." }
+      }
+      if (!Number.isInteger(q) || q < 1) {
+        return {
+          success: false,
+          message: `Jumlah (Qty) untuk size ${sz} harus berupa angka minimal 1.`,
+        }
+      }
+
+      if (seenSizes.has(sz)) {
+        dupInputSizes.add(sz)
+      } else {
+        seenSizes.add(sz)
+        cleanEntries.push({ size: sz, qty: q })
+      }
+    }
+
+    if (dupInputSizes.size > 0) {
+      return {
+        success: false,
+        message: `Terdapat size duplikat pada input: ${Array.from(dupInputSizes).join(", ")}.`,
+      }
+    }
+
+    const cleanSizes = cleanEntries.map((e) => e.size)
 
     // Strict stage rule enforcement
     if (cleanStage === "MST" || cleanStage === "FSR") {
-      if (cleanSizes.length !== 1) {
+      if (cleanEntries.length !== 1) {
         return {
           success: false,
           message: `Stage ${cleanStage} hanya diperbolehkan menyerahkan 1 size saja.`,
@@ -339,7 +442,7 @@ export async function createLabTestAction(input: {
         }
       }
     } else {
-      // EXTREME: allow multiple sizes, check duplicates per (model, stage, size)
+      // EXTREME & OTHER: allow multiple sizes, check duplicates per (model, stage, size)
       const existingDuplicates = await prisma.labTest.findMany({
         where: {
           model: cleanModel,
@@ -361,19 +464,28 @@ export async function createLabTestAction(input: {
     const handoverNow = Boolean(input.handoverImmediately)
     const cleanNote = input.handoverNote?.trim() || null
     const now = new Date()
+    const resolvedHandover = handoverNow ? resolveHandoverDate(input.handoverDate, now) : null
+    if (resolvedHandover?.error) {
+      return { success: false, message: resolvedHandover.error }
+    }
+
+    const historyHandoverNote = resolvedHandover
+      ? composeHandoverHistoryNote(cleanNote, resolvedHandover.isCustomDate, resolvedHandover.formattedDate)
+      : null
     const { user } = authCtx
 
     await prisma.$transaction(async (tx) => {
-      for (const size of cleanSizes) {
+      for (const entry of cleanEntries) {
         const created = await tx.labTest.create({
           data: {
             model: cleanModel,
             stage: cleanStage,
-            size,
+            size: entry.size,
+            qty: entry.qty,
             currentRound: 1,
             handoverStatus: handoverNow ? "SUBMITTED" : "PENDING",
             resultStatus: handoverNow ? "ON_TEST" : "PENDING",
-            submittedAt: handoverNow ? now : null,
+            submittedAt: resolvedHandover ? resolvedHandover.date : null,
             submittedById: handoverNow ? user.id : null,
             submittedByName: handoverNow ? user.name : null,
             handoverNote: handoverNow ? cleanNote : null,
@@ -381,6 +493,11 @@ export async function createLabTestAction(input: {
             createdByName: user.name,
           },
         })
+
+        const createdNote =
+          !handoverNow && cleanNote
+            ? `Qty: ${entry.qty} — ${cleanNote}`
+            : `Qty: ${entry.qty}`
 
         await tx.labTestHistory.create({
           data: {
@@ -390,7 +507,7 @@ export async function createLabTestAction(input: {
             previousStatus: null,
             newStatus: "PENDING",
             previousNote: null,
-            newNote: !handoverNow ? cleanNote : null,
+            newNote: createdNote,
             actorId: user.id,
             actorName: user.name,
             actorUsername: user.username,
@@ -408,7 +525,7 @@ export async function createLabTestAction(input: {
               previousStatus: "PENDING",
               newStatus: "ON_TEST",
               previousNote: null,
-              newNote: cleanNote,
+              newNote: historyHandoverNote,
               actorId: user.id,
               actorName: user.name,
               actorUsername: user.username,
@@ -423,7 +540,7 @@ export async function createLabTestAction(input: {
     revalidatePath("/lab-test")
     return {
       success: true,
-      message: `${cleanSizes.length} data Lab Test (${cleanModel} - ${cleanStage}) berhasil ditambahkan.`,
+      message: `${cleanEntries.length} data Lab Test (${cleanModel} - ${cleanStage}) berhasil ditambahkan.`,
     }
   } catch (error) {
     console.error("Create Lab Test Error:", error)
@@ -436,6 +553,7 @@ export async function createLabTestAction(input: {
 
 export async function handoverToLabAction(input: {
   labTestIds: string[]
+  handoverDate?: string
   handoverNote?: string
 }) {
   try {
@@ -475,6 +593,15 @@ export async function handoverToLabAction(input: {
 
     const cleanNote = input.handoverNote?.trim() || null
     const now = new Date()
+    const resolvedHandover = resolveHandoverDate(input.handoverDate, now)
+    if (resolvedHandover.error) {
+      return { success: false, message: resolvedHandover.error }
+    }
+    const historyHandoverNote = composeHandoverHistoryNote(
+      cleanNote,
+      resolvedHandover.isCustomDate,
+      resolvedHandover.formattedDate
+    )
     const { user } = authCtx
 
     await prisma.$transaction(async (tx) => {
@@ -489,7 +616,7 @@ export async function handoverToLabAction(input: {
             currentRound: nextRound,
             handoverStatus: "SUBMITTED",
             resultStatus: "ON_TEST",
-            submittedAt: now,
+            submittedAt: resolvedHandover.date,
             submittedById: user.id,
             submittedByName: user.name,
             handoverNote: cleanNote,
@@ -508,7 +635,7 @@ export async function handoverToLabAction(input: {
             previousStatus,
             newStatus: "ON_TEST",
             previousNote: item.resultNote,
-            newNote: cleanNote,
+            newNote: historyHandoverNote,
             actorId: user.id,
             actorName: user.name,
             actorUsername: user.username,
@@ -651,7 +778,9 @@ export async function updateLabTestMetadataAction(input: {
   labTestId: string
   model: string
   size: string
+  qty: number
   stage: string
+  handoverDate?: string
 }) {
   try {
     const authCtx = await getAuthenticatedActor()
@@ -675,17 +804,44 @@ export async function updateLabTestMetadataAction(input: {
 
     const cleanModel = (input.model || "").trim().toUpperCase()
     const cleanSize = (input.size || "").trim().toUpperCase()
+    const cleanQty = Math.floor(Number(input.qty))
     const cleanStage = normalizeStage(input.stage || "")
 
     if (!cleanModel || !cleanSize || !cleanStage) {
       return { success: false, message: "Model, Stage, dan Size wajib diisi dengan valid." }
     }
 
-    if (
-      existing.model === cleanModel &&
-      existing.size === cleanSize &&
-      existing.stage === cleanStage
-    ) {
+    if (!Number.isInteger(cleanQty) || cleanQty < 1) {
+      return { success: false, message: "Jumlah (Qty) minimal 1." }
+    }
+
+    const now = new Date()
+    let updatedSubmittedAt: Date | undefined
+    let handoverDateChanged = false
+    let oldHandoverLabel = ""
+    let newHandoverLabel = ""
+
+    if (existing.handoverStatus === "SUBMITTED" && input.handoverDate?.trim()) {
+      const resolved = resolveHandoverDate(input.handoverDate, now)
+      if (resolved.error) {
+        return { success: false, message: resolved.error }
+      }
+      const existingWibDate = existing.submittedAt ? toWibYyyyMmDd(existing.submittedAt) : ""
+      if (input.handoverDate.trim() !== existingWibDate) {
+        handoverDateChanged = true
+        updatedSubmittedAt = resolved.date
+        oldHandoverLabel = existing.submittedAt ? formatWibDateOnly(existing.submittedAt) : "-"
+        newHandoverLabel = resolved.formattedDate
+      }
+    }
+
+    const metadataChanged =
+      existing.model !== cleanModel ||
+      existing.size !== cleanSize ||
+      existing.qty !== cleanQty ||
+      existing.stage !== cleanStage
+
+    if (!metadataChanged && !handoverDateChanged) {
       return { success: false, message: "Tidak ada perubahan data." }
     }
 
@@ -723,10 +879,25 @@ export async function updateLabTestMetadataAction(input: {
       }
     }
 
-    const now = new Date()
     const { user } = authCtx
-    const oldInfo = `Model: ${existing.model} | Stage: ${existing.stage} | Size: ${existing.size}`
-    const newInfo = `Model: ${cleanModel} | Stage: ${cleanStage} | Size: ${cleanSize}`
+    const oldParts = [
+      `Model: ${existing.model}`,
+      `Stage: ${existing.stage}`,
+      `Size: ${existing.size}`,
+      `Qty: ${existing.qty}`,
+    ]
+    const newParts = [
+      `Model: ${cleanModel}`,
+      `Stage: ${cleanStage}`,
+      `Size: ${cleanSize}`,
+      `Qty: ${cleanQty}`,
+    ]
+    if (handoverDateChanged) {
+      oldParts.push(`Tgl Serah: ${oldHandoverLabel}`)
+      newParts.push(`Tgl Serah: ${newHandoverLabel}`)
+    }
+    const oldInfo = oldParts.join(" | ")
+    const newInfo = newParts.join(" | ")
 
     await prisma.$transaction(async (tx) => {
       await tx.labTest.update({
@@ -735,6 +906,8 @@ export async function updateLabTestMetadataAction(input: {
           model: cleanModel,
           stage: cleanStage,
           size: cleanSize,
+          qty: cleanQty,
+          ...(updatedSubmittedAt ? { submittedAt: updatedSubmittedAt } : {}),
         },
       })
 

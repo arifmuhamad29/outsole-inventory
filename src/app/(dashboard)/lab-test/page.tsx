@@ -19,7 +19,6 @@ import {
   Loader2,
   RefreshCw,
   FileSpreadsheet,
-  Lock,
   ArrowRight,
   X,
   AlertTriangle,
@@ -79,13 +78,15 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 
-const STAGES: LabStage[] = ["MST", "EXTREME", "FSR"]
+const STAGES: LabStage[] = ["MST", "EXTREME", "FSR", "OTHER"]
 
 const STAGE_BADGE_MAP: Record<string, string> = {
   MST: "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800",
   EXTREME:
     "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-800",
   FSR: "bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/50 dark:text-teal-300 dark:border-teal-800",
+  OTHER:
+    "bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-950/50 dark:text-orange-300 dark:border-orange-800",
 }
 
 const ACTION_CONFIG: Record<string, { label: string; badgeClass: string }> = {
@@ -129,6 +130,29 @@ function formatWibDateTime(isoString: string | null | undefined): string {
     second: "2-digit",
     hour12: false,
   })} WIB`
+}
+
+function formatWibDate(isoString: string | null | undefined): string {
+  if (!isoString) return "-"
+  const d = new Date(isoString)
+  if (isNaN(d.getTime())) return "-"
+  return d.toLocaleDateString("id-ID", {
+    timeZone: "Asia/Jakarta",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  })
+}
+
+function getTodayWibInputValue(): string {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" })
+}
+
+function toWibInputDate(isoString: string | null | undefined): string {
+  if (!isoString) return getTodayWibInputValue()
+  const d = new Date(isoString)
+  if (isNaN(d.getTime())) return getTodayWibInputValue()
+  return d.toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" })
 }
 
 function getRoundLabel(round: number): string {
@@ -177,14 +201,16 @@ export default function LabTestPage() {
   const [isCreateOpen, setIsCreateOpen] = useState(false)
   const [createModel, setCreateModel] = useState("")
   const [createStage, setCreateStage] = useState<LabStage>("MST")
-  const [createSingleSize, setCreateSingleSize] = useState("")
-  const [extremeSizeDraft, setExtremeSizeDraft] = useState("")
-  const [extremeSizes, setExtremeSizes] = useState<string[]>([])
+  const [sizeRows, setSizeRows] = useState<{ id: string; size: string; qty: string }[]>([
+    { id: "row-1", size: "", qty: "1" },
+  ])
   const [createHandoverNow, setCreateHandoverNow] = useState(false)
+  const [createHandoverDate, setCreateHandoverDate] = useState(getTodayWibInputValue)
   const [createNote, setCreateNote] = useState("")
 
   // Handover Dialog State
   const [handoverTargets, setHandoverTargets] = useState<LabTestRecord[]>([])
+  const [handoverDate, setHandoverDate] = useState(getTodayWibInputValue)
   const [handoverNote, setHandoverNote] = useState("")
 
   // Update / Revise Result Dialog State (Lab Account)
@@ -200,6 +226,8 @@ export default function LabTestPage() {
   const [editModel, setEditModel] = useState("")
   const [editStage, setEditStage] = useState<LabStage>("MST")
   const [editSize, setEditSize] = useState("")
+  const [editQty, setEditQty] = useState("1")
+  const [editHandoverDate, setEditHandoverDate] = useState("")
 
   // Delete AlertDialog (SUPER_ADMIN only)
   const [deleteTarget, setDeleteTarget] = useState<LabTestRecord | null>(null)
@@ -301,60 +329,73 @@ export default function LabTestPage() {
     })
   }, [globalHistories, historySearch, historyActionFilter])
 
-  // Helpers for EXTREME multi-size tags
-  const addExtremeSizesFromText = (rawText: string) => {
-    const tokens = rawText
-      .split(/[,;\n]+/)
-      .map((s) => s.trim().toUpperCase())
-      .filter((s) => s.length > 0)
-    if (tokens.length === 0) return
-    setExtremeSizes((prev) => Array.from(new Set([...prev, ...tokens])))
-    setExtremeSizeDraft("")
+  // Helpers for Size & Jumlah rows
+  const addSizeRow = () => {
+    setSizeRows((prev) => [
+      ...prev,
+      { id: `row-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, size: "", qty: "1" },
+    ])
   }
 
-  const removeExtremeSize = (sizeToRemove: string) => {
-    setExtremeSizes((prev) => prev.filter((s) => s !== sizeToRemove))
+  const updateSizeRow = (id: string, field: "size" | "qty", value: string) => {
+    setSizeRows((prev) =>
+      prev.map((row) =>
+        row.id === id
+          ? { ...row, [field]: field === "size" ? value.toUpperCase() : value }
+          : row
+      )
+    )
+  }
+
+  const removeSizeRow = (id: string) => {
+    setSizeRows((prev) => (prev.length > 1 ? prev.filter((row) => row.id !== id) : prev))
   }
 
   const resetCreateModal = () => {
     setCreateModel("")
     setCreateStage("MST")
-    setCreateSingleSize("")
-    setExtremeSizeDraft("")
-    setExtremeSizes([])
+    setSizeRows([{ id: "row-1", size: "", qty: "1" }])
     setCreateHandoverNow(false)
+    setCreateHandoverDate(getTodayWibInputValue())
     setCreateNote("")
   }
 
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault()
 
-    let finalSizes: string[] = []
-    if (createStage === "MST" || createStage === "FSR") {
-      const s = createSingleSize.trim().toUpperCase()
-      if (!s) {
-        toast.error("Size wajib diisi.")
+    const activeRows =
+      createStage === "MST" || createStage === "FSR" ? sizeRows.slice(0, 1) : sizeRows
+
+    const entries: { size: string; qty: number }[] = []
+    const seenSizes = new Set<string>()
+
+    for (const row of activeRows) {
+      const cleanSz = row.size.trim().toUpperCase()
+      const parsedQty = Math.floor(Number(row.qty))
+
+      if (!cleanSz) {
+        toast.error("Semua kolom Size wajib diisi.")
         return
       }
-      finalSizes = [s]
-    } else {
-      const pendingDraft = extremeSizeDraft
-        .split(/[,;\n]+/)
-        .map((s) => s.trim().toUpperCase())
-        .filter((s) => s.length > 0)
-      finalSizes = Array.from(new Set([...extremeSizes, ...pendingDraft]))
-      if (finalSizes.length === 0) {
-        toast.error("Tambahkan minimal 1 size untuk stage EXTREME.")
+      if (!Number.isInteger(parsedQty) || parsedQty < 1) {
+        toast.error(`Jumlah untuk size ${cleanSz} minimal 1.`)
         return
       }
+      if (seenSizes.has(cleanSz)) {
+        toast.error(`Size ${cleanSz} tidak boleh duplikat dalam satu penginputan.`)
+        return
+      }
+      seenSizes.add(cleanSz)
+      entries.push({ size: cleanSz, qty: parsedQty })
     }
 
     startTransition(async () => {
       const res = await createLabTestAction({
         model: createModel,
         stage: createStage,
-        sizes: finalSizes,
+        entries,
         handoverImmediately: createHandoverNow,
+        handoverDate: createHandoverNow ? createHandoverDate : undefined,
         handoverNote: createNote,
       })
       if (res.success) {
@@ -370,6 +411,7 @@ export default function LabTestPage() {
 
   const openHandoverModal = (targets: LabTestRecord[]) => {
     setHandoverTargets(targets)
+    setHandoverDate(getTodayWibInputValue())
     setHandoverNote("")
   }
 
@@ -380,6 +422,7 @@ export default function LabTestPage() {
     startTransition(async () => {
       const res = await handoverToLabAction({
         labTestIds: handoverTargets.map((t) => t.id),
+        handoverDate,
         handoverNote,
       })
       if (res.success) {
@@ -426,11 +469,21 @@ export default function LabTestPage() {
     setEditModel(item.model)
     setEditStage((item.stage as LabStage) || "MST")
     setEditSize(item.size)
+    setEditQty(String(item.qty || 1))
+    setEditHandoverDate(
+      item.handoverStatus === "SUBMITTED" ? toWibInputDate(item.submittedAt) : ""
+    )
   }
 
   const handleConfirmEdit = (e: React.FormEvent) => {
     e.preventDefault()
     if (!editTarget) return
+
+    const parsedQty = Math.floor(Number(editQty))
+    if (!Number.isInteger(parsedQty) || parsedQty < 1) {
+      toast.error("Jumlah (Qty) minimal 1.")
+      return
+    }
 
     startTransition(async () => {
       const res = await updateLabTestMetadataAction({
@@ -438,6 +491,9 @@ export default function LabTestPage() {
         model: editModel,
         stage: editStage,
         size: editSize,
+        qty: parsedQty,
+        handoverDate:
+          editTarget.handoverStatus === "SUBMITTED" ? editHandoverDate : undefined,
       })
       if (res.success) {
         toast.success("Data Diperbarui", { description: res.message })
@@ -473,6 +529,7 @@ export default function LabTestPage() {
       Model: item.model,
       Stage: item.stage,
       Size: item.size,
+      Qty: item.qty,
       Ronde: getRoundLabel(item.currentRound),
       "Status Penyerahan":
         item.handoverStatus === "SUBMITTED"
@@ -481,7 +538,7 @@ export default function LabTestPage() {
             ? "Perlu Serah Retest"
             : "Belum Diserahkan",
       "Diserahkan Oleh": item.submittedByName || "-",
-      "Waktu Penyerahan (WIB)": formatWibDateTime(item.submittedAt),
+      "Tanggal Penyerahan (WIB)": formatWibDate(item.submittedAt),
       "Catatan Penyerahan": item.handoverNote || "-",
       "Hasil Lab": getStatusDisplay(item.resultStatus),
       "Catatan Hasil Lab (Note)": item.resultNote || "-",
@@ -574,7 +631,7 @@ export default function LabTestPage() {
             )}
           </div>
           <p className="text-sm text-muted-foreground">
-            Pelacakan penyerahan outsole oleh Team Bottom ke Lab (MST &amp; FSR: 1 size, EXTREME: multi-size) beserta hasil tes dan jejak audit permanen.
+            Pelacakan penyerahan outsole oleh Team Bottom ke Lab (MST &amp; FSR: 1 size; EXTREME &amp; OTHER: multi-size) beserta hasil tes dan jejak audit permanen.
           </p>
         </div>
 
@@ -734,6 +791,7 @@ export default function LabTestPage() {
                   <SelectItem value="MST">MST (1 Size)</SelectItem>
                   <SelectItem value="EXTREME">EXTREME (Multi)</SelectItem>
                   <SelectItem value="FSR">FSR (1 Size)</SelectItem>
+                  <SelectItem value="OTHER">OTHER (Special Case)</SelectItem>
                 </SelectContent>
               </Select>
 
@@ -794,6 +852,7 @@ export default function LabTestPage() {
                   <TableHead>Model</TableHead>
                   <TableHead>Stage</TableHead>
                   <TableHead>Size</TableHead>
+                  <TableHead>Qty</TableHead>
                   <TableHead>Ronde</TableHead>
                   <TableHead>Status Team Bottom</TableHead>
                   <TableHead>Hasil Lab &amp; Note</TableHead>
@@ -804,7 +863,7 @@ export default function LabTestPage() {
                 {filteredItems.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={canManage ? 8 : 7}
+                      colSpan={canManage ? 9 : 8}
                       className="h-32 text-center text-muted-foreground"
                     >
                       Belum ada data Lab Test yang cocok dengan filter.
@@ -859,6 +918,12 @@ export default function LabTestPage() {
                           </Badge>
                         </TableCell>
 
+                        <TableCell>
+                          <Badge variant="outline" className="font-mono font-semibold">
+                            {item.qty}
+                          </Badge>
+                        </TableCell>
+
                         <TableCell className="whitespace-nowrap">
                           <Badge variant="outline" className="font-mono text-xs">
                             {getRoundLabel(item.currentRound)}
@@ -877,7 +942,7 @@ export default function LabTestPage() {
                               </Badge>
                               <div className="text-[11px] text-muted-foreground leading-snug">
                                 <div>Oleh: {item.submittedByName || "-"}</div>
-                                <div>{formatWibDateTime(item.submittedAt)}</div>
+                                <div>Tgl Serah: {formatWibDate(item.submittedAt)}</div>
                                 {item.handoverNote && (
                                   <div className="italic text-slate-600 mt-0.5">
                                     &ldquo;{item.handoverNote}&rdquo;
@@ -1065,19 +1130,6 @@ export default function LabTestPage() {
 
         {/* TAB 2: GLOBAL IMMUTABLE AUDIT HISTORY */}
         <TabsContent value="history" className="space-y-4 mt-0">
-          {/* Anti-Tampering Security Banner */}
-          <div className="flex items-start gap-3 p-3.5 rounded-lg border border-indigo-200 bg-indigo-50/60 dark:bg-indigo-950/30 dark:border-indigo-900 text-xs sm:text-sm text-indigo-950 dark:text-indigo-200">
-            <Lock className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" />
-            <div className="space-y-0.5">
-              <p className="font-semibold">
-                Jejak Audit Permanen (Anti-Manipulasi Data)
-              </p>
-              <p className="text-xs text-indigo-800 dark:text-indigo-300 leading-relaxed">
-                Setiap penambahan, penyerahan sampel, input hasil (PASS / RETEST), maupun revisi status &amp; catatan direkam otomatis menggunakan jam server (WIB) dan identitas akun yang login. Log history bersifat <em>append-only</em> sehingga tidak bisa diubah atau dihapus oleh akun operasional maupun akun Lab.
-              </p>
-            </div>
-          </div>
-
           {/* History Filter Bar */}
           <div className="flex flex-col sm:flex-row gap-2.5 bg-white dark:bg-gray-800 p-3.5 rounded-lg border shadow-2xs">
             <div className="relative flex-1 max-w-md">
@@ -1250,7 +1302,7 @@ export default function LabTestPage() {
               Tambah Data Lab Test Baru
             </DialogTitle>
             <DialogDescription>
-              Input Model, Stage, dan Size. Stage MST &amp; FSR dibatasi 1 size; stage EXTREME bisa beberapa size sekaligus.
+              Input Model, Stage, dan Size. Stage MST &amp; FSR dibatasi 1 size; stage EXTREME &amp; OTHER (Special Case) bisa 1 atau beberapa size sekaligus.
             </DialogDescription>
           </DialogHeader>
 
@@ -1279,7 +1331,11 @@ export default function LabTestPage() {
                 value={createStage}
                 onValueChange={(val) => {
                   if (val && STAGES.includes(val as LabStage)) {
-                    setCreateStage(val as LabStage)
+                    const nextStage = val as LabStage
+                    setCreateStage(nextStage)
+                    if (nextStage === "MST" || nextStage === "FSR") {
+                      setSizeRows((prev) => [prev[0] || { id: "row-1", size: "", qty: "1" }])
+                    }
                   }
                 }}
               >
@@ -1290,79 +1346,97 @@ export default function LabTestPage() {
                   <SelectItem value="MST">MST (Wajib 1 Size)</SelectItem>
                   <SelectItem value="EXTREME">EXTREME (Bisa Multi Size)</SelectItem>
                   <SelectItem value="FSR">FSR (Wajib 1 Size)</SelectItem>
+                  <SelectItem value="OTHER">OTHER (Special Case)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
 
-            {/* Dynamic Size Input according to Stage Rule */}
-            {createStage === "MST" || createStage === "FSR" ? (
-              <div className="space-y-1.5">
-                <Label htmlFor="lab-single-size">Size (Khusus 1 Size)</Label>
-                <Input
-                  id="lab-single-size"
-                  placeholder="Contoh: 8 atau 9T"
-                  value={createSingleSize}
-                  onChange={(e) => setCreateSingleSize(e.target.value.toUpperCase())}
-                  className="uppercase font-mono"
-                  required
-                />
-                <p className="text-[11px] text-sky-700 bg-sky-50 border border-sky-200 rounded px-2.5 py-1.5">
-                  Aturan Stage <strong>{createStage}</strong>: hanya diperbolehkan menyerahkan{" "}
-                  <strong>1 size</strong> per model.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                <Label htmlFor="lab-multi-size">Size (Stage EXTREME — Bisa Multi Size)</Label>
-                <div className="flex gap-2">
-                  <Input
-                    id="lab-multi-size"
-                    placeholder="Ketik size lalu Enter / koma, misal: 5, 8, 11"
-                    value={extremeSizeDraft}
-                    onChange={(e) => setExtremeSizeDraft(e.target.value.toUpperCase())}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === ",") {
-                        e.preventDefault()
-                        addExtremeSizesFromText(extremeSizeDraft)
-                      }
-                    }}
-                    className="uppercase font-mono"
-                  />
+            {/* Dynamic Size & Jumlah Rows */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <Label>
+                  {createStage === "MST" || createStage === "FSR"
+                    ? "Size & Jumlah (Khusus 1 Size)"
+                    : "Size & Jumlah"}
+                </Label>
+                {(createStage === "EXTREME" || createStage === "OTHER") && (
                   <Button
                     type="button"
+                    size="sm"
                     variant="outline"
-                    onClick={() => addExtremeSizesFromText(extremeSizeDraft)}
+                    onClick={addSizeRow}
+                    className="h-7 px-2.5 text-xs gap-1 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+                    title="Tambah baris size & jumlah"
                   >
-                    + Tambah
+                    <Plus className="w-3.5 h-3.5" />
+                    Tambah Size
                   </Button>
-                </div>
-
-                {extremeSizes.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 p-2.5 rounded-md border bg-slate-50">
-                    {extremeSizes.map((sz) => (
-                      <Badge
-                        key={sz}
-                        variant="secondary"
-                        className="font-mono gap-1 pr-1 py-1 text-xs"
-                      >
-                        {sz}
-                        <button
-                          type="button"
-                          onClick={() => removeExtremeSize(sz)}
-                          className="rounded-full hover:bg-slate-300 p-0.5"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      </Badge>
-                    ))}
-                  </div>
                 )}
-
-                <p className="text-[11px] text-purple-700 bg-purple-50 border border-purple-200 rounded px-2.5 py-1.5">
-                  Aturan Stage <strong>EXTREME</strong>: dapat menambahkan beberapa size sekaligus; setiap size dilacak status &amp; hasil tesnya secara terpisah.
-                </p>
               </div>
-            )}
+
+              <div className="space-y-2">
+                {sizeRows.map((row, idx) => (
+                  <div key={row.id} className="flex items-center gap-2">
+                    <div className="flex-1">
+                      <Input
+                        placeholder={
+                          idx === 0 ? "Size (Contoh: 8 atau 9T)" : `Size #${idx + 1}`
+                        }
+                        value={row.size}
+                        onChange={(e) => updateSizeRow(row.id, "size", e.target.value)}
+                        className="uppercase font-mono h-9"
+                        required
+                      />
+                    </div>
+                    <div className="w-24">
+                      <Input
+                        type="number"
+                        min={1}
+                        step={1}
+                        placeholder="Jumlah"
+                        value={row.qty}
+                        onChange={(e) => updateSizeRow(row.id, "qty", e.target.value)}
+                        className="font-mono h-9 text-center"
+                        title="Jumlah pasang / pcs"
+                        required
+                      />
+                    </div>
+                    {(createStage === "EXTREME" || createStage === "OTHER") &&
+                      sizeRows.length > 1 && (
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          onClick={() => removeSizeRow(row.id)}
+                          className="h-9 w-9 text-slate-400 hover:text-red-600 hover:bg-red-50 shrink-0"
+                          title="Hapus baris ini"
+                        >
+                          <X className="w-4 h-4" />
+                        </Button>
+                      )}
+                  </div>
+                ))}
+              </div>
+
+              {createStage === "MST" || createStage === "FSR" ? (
+                <p className="text-[11px] text-sky-700 bg-sky-50 border border-sky-200 rounded px-2.5 py-1.5">
+                  Aturan Stage <strong>{createStage}</strong>: hanya diperbolehkan menyerahkan{" "}
+                  <strong>1 size</strong> per model (beserta jumlah sampelnya).
+                </p>
+              ) : (
+                <p
+                  className={`text-[11px] rounded px-2.5 py-1.5 border ${
+                    createStage === "OTHER"
+                      ? "text-orange-800 bg-orange-50 border-orange-200"
+                      : "text-purple-700 bg-purple-50 border-purple-200"
+                  }`}
+                >
+                  Aturan Stage{" "}
+                  <strong>{createStage === "OTHER" ? "OTHER (Special Case)" : "EXTREME"}</strong>:
+                  klik tombol <strong>+ Tambah Size</strong> untuk menambahkan size dan jumlahnya masing-masing.
+                </p>
+              )}
+            </div>
 
             <div className="flex items-start space-x-2.5 p-3 rounded-md border bg-slate-50/70">
               <Checkbox
@@ -1376,10 +1450,29 @@ export default function LabTestPage() {
                   Langsung tandai &ldquo;Sudah Diserahkan ke Lab&rdquo; sekarang
                 </span>
                 <span className="text-muted-foreground">
-                  Centang jika Team Bottom sudah langsung memberikan sampel outsole ke tim Lab saat ini.
+                  Centang jika Team Bottom sudah memberikan sampel outsole ke tim Lab (bisa pilih tanggal penyerahan).
                 </span>
               </label>
             </div>
+
+            {createHandoverNow && (
+              <div className="space-y-1.5 p-3 rounded-md border border-blue-200 bg-blue-50/50">
+                <Label htmlFor="create-handover-date" className="text-xs font-semibold text-blue-950">
+                  Tanggal Penyerahan ke Lab
+                </Label>
+                <Input
+                  id="create-handover-date"
+                  type="date"
+                  value={createHandoverDate}
+                  onChange={(e) => setCreateHandoverDate(e.target.value)}
+                  className="bg-white"
+                  required
+                />
+                <p className="text-[11px] text-blue-800">
+                  Bisa disesuaikan jika penyerahan dilakukan di hari sebelumnya. Waktu input server tetap tercatat di Audit History.
+                </p>
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <Label htmlFor="create-note">Catatan Awal / Penyerahan (Opsional)</Label>
@@ -1428,7 +1521,7 @@ export default function LabTestPage() {
               Konfirmasi Penyerahan Outsole ke Lab
             </DialogTitle>
             <DialogDescription>
-              Waktu penyerahan dan akun pengirim akan dicatat permanen dari jam server.
+              Anda dapat menyesuaikan tanggal penyerahan aktual; waktu penginputan tetap dicatat dari jam server.
             </DialogDescription>
           </DialogHeader>
 
@@ -1445,7 +1538,7 @@ export default function LabTestPage() {
                     <div className="font-medium">
                       {item.model}{" "}
                       <span className="text-muted-foreground">
-                        ({item.stage} • Size {item.size})
+                        ({item.stage} • Size {item.size} • Qty {item.qty})
                       </span>
                     </div>
                     <Badge variant="outline" className="font-mono text-[10px]">
@@ -1454,6 +1547,20 @@ export default function LabTestPage() {
                   </div>
                 )
               })}
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="handover-date">Tanggal Penyerahan</Label>
+              <Input
+                id="handover-date"
+                type="date"
+                value={handoverDate}
+                onChange={(e) => setHandoverDate(e.target.value)}
+                required
+              />
+              <p className="text-[11px] text-muted-foreground">
+                Default hari ini. Ubah jika outsole sudah diserahkan ke Lab pada tanggal sebelumnya.
+              </p>
             </div>
 
             <div className="space-y-1.5">
@@ -1521,11 +1628,12 @@ export default function LabTestPage() {
                 </div>
                 <div className="text-muted-foreground">
                   Stage: <strong>{resultTarget.stage}</strong> • Size:{" "}
-                  <strong>{resultTarget.size}</strong>
+                  <strong>{resultTarget.size}</strong> • Qty:{" "}
+                  <strong>{resultTarget.qty}</strong>
                 </div>
                 <div className="text-muted-foreground">
-                  Diserahkan oleh: {resultTarget.submittedByName || "-"} (
-                  {formatWibDateTime(resultTarget.submittedAt)})
+                  Diserahkan oleh: {resultTarget.submittedByName || "-"} (Tgl Serah:{" "}
+                  {formatWibDate(resultTarget.submittedAt)})
                 </div>
               </div>
 
@@ -1654,7 +1762,8 @@ export default function LabTestPage() {
               <DialogDescription>
                 Riwayat permanen untuk <strong>{historyTarget.model}</strong> • Stage{" "}
                 <strong>{historyTarget.stage}</strong> • Size{" "}
-                <strong>{historyTarget.size}</strong>
+                <strong>{historyTarget.size}</strong> • Qty{" "}
+                <strong>{historyTarget.qty}</strong>
               </DialogDescription>
             )}
           </DialogHeader>
@@ -1790,20 +1899,50 @@ export default function LabTestPage() {
                   <SelectItem value="MST">MST (1 Size)</SelectItem>
                   <SelectItem value="EXTREME">EXTREME (Multi Size)</SelectItem>
                   <SelectItem value="FSR">FSR (1 Size)</SelectItem>
+                  <SelectItem value="OTHER">OTHER (Special Case)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="edit-size">Size</Label>
-              <Input
-                id="edit-size"
-                value={editSize}
-                onChange={(e) => setEditSize(e.target.value.toUpperCase())}
-                className="uppercase font-mono"
-                required
-              />
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-size">Size</Label>
+                <Input
+                  id="edit-size"
+                  value={editSize}
+                  onChange={(e) => setEditSize(e.target.value.toUpperCase())}
+                  className="uppercase font-mono"
+                  required
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-qty">Jumlah (Qty)</Label>
+                <Input
+                  id="edit-qty"
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={editQty}
+                  onChange={(e) => setEditQty(e.target.value)}
+                  className="font-mono"
+                  required
+                />
+              </div>
             </div>
+
+            {editTarget?.handoverStatus === "SUBMITTED" && (
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-handover-date">Tanggal Penyerahan</Label>
+                <Input
+                  id="edit-handover-date"
+                  type="date"
+                  value={editHandoverDate}
+                  onChange={(e) => setEditHandoverDate(e.target.value)}
+                  required
+                />
+              </div>
+            )}
 
             <DialogFooter>
               <Button

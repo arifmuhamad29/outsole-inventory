@@ -428,7 +428,8 @@ model LabTest {
   id              String           @id @default(cuid())
   model           String
   size            String
-  stage           String           // "MST", "EXTREME", or "FSR"
+  qty             Int              @default(1)
+  stage           String           // "MST", "EXTREME", "FSR", or "OTHER"
   currentRound    Int              @default(1)
   handoverStatus  String           @default("PENDING") // "PENDING" | "SUBMITTED"
   resultStatus    String           @default("PENDING") // "PENDING" | "ON_TEST" | "PASS" | "RETEST"
