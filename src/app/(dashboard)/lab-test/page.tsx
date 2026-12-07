@@ -22,7 +22,8 @@ import {
   ArrowRight,
   X,
   AlertTriangle,
-  PackageCheck,
+  Calendar,
+  User,
 } from "lucide-react"
 import {
   getLabTestDataAction,
@@ -132,6 +133,21 @@ function formatWibDateTime(isoString: string | null | undefined): string {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
+    hour12: false,
+  })} WIB`
+}
+
+function formatWibDateTimeShort(isoString: string | null | undefined): string {
+  if (!isoString) return "-"
+  const d = new Date(isoString)
+  if (isNaN(d.getTime())) return "-"
+  return `${d.toLocaleString("id-ID", {
+    timeZone: "Asia/Jakarta",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
     hour12: false,
   })} WIB`
 }
@@ -795,6 +811,8 @@ export default function LabTestPage() {
   const canManage = Boolean(capabilities?.canManage)
   const canUpdateResult = Boolean(capabilities?.canUpdateResult)
   const isSuperAdmin = Boolean(capabilities?.isSuperAdmin)
+  const showSelectionCol = canManage && eligibleFilteredIds.length > 0
+  const totalFilteredQty = filteredItems.reduce((sum, i) => sum + (i.qty || 1), 0)
 
   return (
     <div className="flex flex-col space-y-6 p-4 md:p-6">
@@ -1022,378 +1040,444 @@ export default function LabTestPage() {
           </div>
 
           {/* Tracking Table */}
-          <div className="rounded-lg border bg-white dark:bg-gray-800 shadow-sm overflow-x-auto">
-            <Table>
-              <TableHeader className="bg-slate-50 dark:bg-gray-900/50">
-                <TableRow>
-                  {canManage && (
-                    <TableHead className="w-[40px] text-center">
-                      <Checkbox
-                        checked={allEligibleSelected}
-                        disabled={eligibleFilteredIds.length === 0}
-                        onCheckedChange={(checked) => {
-                          if (checked) {
-                            setSelectedIds(eligibleFilteredIds)
-                          } else {
-                            setSelectedIds([])
-                          }
-                        }}
-                        aria-label="Pilih semua yang siap diserahkan"
-                      />
+          <div className="rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-gray-800 shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader className="bg-slate-50/90 dark:bg-gray-900/70 border-b border-slate-200 dark:border-slate-700">
+                  <TableRow className="hover:bg-transparent">
+                    {showSelectionCol && (
+                      <TableHead className="w-[44px] text-center py-3 px-3">
+                        <Checkbox
+                          checked={allEligibleSelected}
+                          disabled={eligibleFilteredIds.length === 0}
+                          onCheckedChange={(checked) => {
+                            if (checked) {
+                              setSelectedIds(eligibleFilteredIds)
+                            } else {
+                              setSelectedIds([])
+                            }
+                          }}
+                          aria-label="Pilih semua yang siap diserahkan"
+                        />
+                      </TableHead>
+                    )}
+                    <TableHead className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 h-10 px-4">
+                      Model &amp; Sampel
                     </TableHead>
-                  )}
-                  <TableHead>Model</TableHead>
-                  <TableHead>Stage</TableHead>
-                  <TableHead>Size</TableHead>
-                  <TableHead>Qty</TableHead>
-                  <TableHead>Ronde</TableHead>
-                  <TableHead>Dev → CE</TableHead>
-                  <TableHead>Penerima (CE)</TableHead>
-                  <TableHead>Tgl Masuk Lab</TableHead>
-                  <TableHead>Hasil Lab &amp; Note</TableHead>
-                  <TableHead className="text-right">Aksi</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredItems.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={canManage ? 11 : 10}
-                      className="h-32 text-center text-muted-foreground"
-                    >
-                      Belum ada data Lab Test yang cocok dengan filter.
-                    </TableCell>
+                    <TableHead className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 h-10 px-4">
+                      Serah ke CE (Dev)
+                    </TableHead>
+                    <TableHead className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 h-10 px-4">
+                      Masuk Lab
+                    </TableHead>
+                    <TableHead className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 h-10 px-4">
+                      Status &amp; Hasil Lab
+                    </TableHead>
+                    <TableHead className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 h-10 px-4 text-right">
+                      Aksi
+                    </TableHead>
                   </TableRow>
-                ) : (
-                  filteredItems.map((item) => {
-                    const isEligibleForHandover = item.resultStatus === "RETEST"
-                    const isChecked = selectedIds.includes(item.id)
-                    const prevSummary = getPreviousRoundSummary(item)
+                </TableHeader>
+                <TableBody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {filteredItems.length === 0 ? (
+                    <TableRow className="hover:bg-transparent">
+                      <TableCell
+                        colSpan={showSelectionCol ? 6 : 5}
+                        className="h-40 text-center"
+                      >
+                        <div className="flex flex-col items-center justify-center gap-2 text-muted-foreground">
+                          <FlaskConical className="w-8 h-8 text-slate-300 dark:text-slate-600" />
+                          <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+                            Belum ada data Lab Test yang cocok dengan filter.
+                          </p>
+                          <p className="text-xs text-slate-400">
+                            Ubah filter pencarian atau tambahkan data penyerahan baru.
+                          </p>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    filteredItems.map((item) => {
+                      const isEligibleForHandover = item.resultStatus === "RETEST"
+                      const isChecked = selectedIds.includes(item.id)
+                      const prevSummary = getPreviousRoundSummary(item)
+                      const rowAccentClass =
+                        item.resultStatus === "PASS"
+                          ? "border-l-[3px] border-l-emerald-500 hover:bg-emerald-50/20 dark:hover:bg-emerald-950/20"
+                          : item.resultStatus === "RETEST"
+                            ? "border-l-[3px] border-l-rose-500 bg-rose-50/20 dark:bg-rose-950/15 hover:bg-rose-50/40 dark:hover:bg-rose-950/25"
+                            : item.resultStatus === "ON_TEST"
+                              ? "border-l-[3px] border-l-blue-500 hover:bg-blue-50/20 dark:hover:bg-blue-950/20"
+                              : "border-l-[3px] border-l-amber-400 hover:bg-slate-50/80 dark:hover:bg-slate-800/60"
 
-                    return (
-                      <TableRow key={item.id} className="hover:bg-slate-50/70">
-                        {canManage && (
-                          <TableCell className="text-center">
-                            {isEligibleForHandover ? (
-                              <Checkbox
-                                checked={isChecked}
-                                onCheckedChange={(checked) => {
-                                  if (checked) {
-                                    setSelectedIds((prev) => [...prev, item.id])
-                                  } else {
-                                    setSelectedIds((prev) =>
-                                      prev.filter((id) => id !== item.id)
-                                    )
-                                  }
-                                }}
-                                aria-label={`Pilih ${item.model} ${item.size}`}
-                              />
-                            ) : (
-                              <span className="text-slate-300">-</span>
-                            )}
-                          </TableCell>
-                        )}
+                      return (
+                        <TableRow
+                          key={item.id}
+                          className={`transition-colors ${rowAccentClass}`}
+                        >
+                          {showSelectionCol && (
+                            <TableCell className="align-top text-center py-3.5 px-3">
+                              {isEligibleForHandover ? (
+                                <Checkbox
+                                  checked={isChecked}
+                                  onCheckedChange={(checked) => {
+                                    if (checked) {
+                                      setSelectedIds((prev) => [...prev, item.id])
+                                    } else {
+                                      setSelectedIds((prev) =>
+                                        prev.filter((id) => id !== item.id)
+                                      )
+                                    }
+                                  }}
+                                  aria-label={`Pilih ${item.model} ${item.size}`}
+                                />
+                              ) : (
+                                <span className="text-slate-300 dark:text-slate-600">-</span>
+                              )}
+                            </TableCell>
+                          )}
 
-                        <TableCell className="font-semibold text-slate-900 dark:text-slate-100 uppercase whitespace-nowrap">
-                          {item.model}
-                        </TableCell>
+                          {/* COL 1: MODEL & SAMPEL */}
+                          <TableCell className="align-top py-3.5 px-4 min-w-[215px]">
+                            <div className="space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-sm font-bold text-slate-900 dark:text-slate-100 tracking-tight uppercase">
+                                  {item.model}
+                                </span>
+                                <Badge
+                                  variant="outline"
+                                  className={`text-[10px] font-semibold px-1.5 py-0 h-5 ${STAGE_BADGE_MAP[item.stage] || ""}`}
+                                >
+                                  {item.stage}
+                                </Badge>
+                              </div>
 
-                        <TableCell>
-                          <Badge
-                            variant="outline"
-                            className={`font-semibold ${STAGE_BADGE_MAP[item.stage] || ""}`}
-                          >
-                            {item.stage}
-                          </Badge>
-                        </TableCell>
-
-                        <TableCell>
-                          <Badge variant="secondary" className="font-mono font-bold">
-                            {item.size}
-                          </Badge>
-                        </TableCell>
-
-                        <TableCell>
-                          <Badge variant="outline" className="font-mono font-semibold">
-                            {item.qty}
-                          </Badge>
-                        </TableCell>
-
-                        <TableCell className="whitespace-nowrap">
-                          <div className="flex flex-col items-start gap-1">
-                            <Badge
-                              variant="outline"
-                              className={`font-mono text-xs ${
-                                item.currentRound > 1
-                                  ? "bg-indigo-50 text-indigo-700 border-indigo-200 font-semibold"
-                                  : ""
-                              }`}
-                            >
-                              {getRoundLabel(item.currentRound)}
-                            </Badge>
-                            {item.currentRound > 1 && (
-                              <button
-                                type="button"
-                                onClick={() => setHistoryTarget(item)}
-                                className="text-[10px] text-indigo-600 hover:underline font-medium"
-                              >
-                                {item.currentRound}x handover
-                              </button>
-                            )}
-                          </div>
-                        </TableCell>
-
-                        <TableCell className="min-w-[180px]">
-                          {item.resultStatus === "RETEST" ? (
-                            <div className="space-y-1">
-                              <Badge
-                                variant="outline"
-                                className="bg-orange-50 text-orange-700 border-orange-200 gap-1"
-                              >
-                                <Clock className="w-3 h-3" />
-                                Perlu Retest ke CE
-                              </Badge>
-                              <div className="text-[11px] text-muted-foreground leading-snug">
-                                <div>Tgl Sebelum: {formatWibDate(item.submittedAt || item.createdAt)}</div>
-                                <div>Oleh: {item.submittedByName || "-"}</div>
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
+                                <span>
+                                  Size{" "}
+                                  <span className="inline-block bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-slate-100 px-1.5 py-0.5 rounded font-mono text-xs font-bold">
+                                    {item.size}
+                                  </span>
+                                </span>
+                                <span className="text-slate-300 dark:text-slate-600">&bull;</span>
+                                <span>
+                                  Qty{" "}
+                                  <strong className="font-mono text-slate-900 dark:text-slate-100">
+                                    {item.qty}
+                                  </strong>
+                                </span>
+                                <span className="text-slate-300 dark:text-slate-600">&bull;</span>
+                                {item.currentRound > 1 ? (
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <Badge
+                                      variant="outline"
+                                      className="font-mono text-[10px] px-1.5 py-0 h-5 bg-indigo-50 text-indigo-700 border-indigo-200 font-semibold"
+                                    >
+                                      {getRoundLabel(item.currentRound)}
+                                    </Badge>
+                                    <button
+                                      type="button"
+                                      onClick={() => setHistoryTarget(item)}
+                                      className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline font-medium"
+                                    >
+                                      {item.currentRound}x serah
+                                    </button>
+                                  </span>
+                                ) : (
+                                  <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                                    {getRoundLabel(item.currentRound)}
+                                  </span>
+                                )}
                               </div>
                             </div>
-                          ) : (
+                          </TableCell>
+
+                          {/* COL 2: SERAH KE CE (DEV) */}
+                          <TableCell className="align-top py-3.5 px-4 min-w-[215px]">
                             <div className="space-y-1">
-                              <Badge
-                                variant="outline"
-                                className="bg-sky-50 text-sky-700 border-sky-200 gap-1"
-                              >
-                                <PackageCheck className="w-3 h-3" />
-                                Diberikan ke CE
-                              </Badge>
-                              <div className="text-[11px] text-muted-foreground leading-snug">
-                                <div>Tgl: {formatWibDate(item.submittedAt || item.createdAt)}</div>
-                                <div>Oleh: {item.submittedByName || "-"}</div>
-                                {item.handoverNote && (
-                                  <div className="italic text-slate-600 mt-0.5">
-                                    &ldquo;{item.handoverNote}&rdquo;
+                              <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap">
+                                <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                <span>{formatWibDate(item.submittedAt || item.createdAt)}</span>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300">
+                                <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                <span>
+                                  Penerima:{" "}
+                                  <strong className="font-semibold text-slate-900 dark:text-slate-100">
+                                    {item.recipient || "-"}
+                                  </strong>
+                                </span>
+                              </div>
+
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 pl-5">
+                                Oleh {item.submittedByName || "-"}
+                              </div>
+
+                              {item.handoverNote && (
+                                <p className="border-l-2 border-slate-300 dark:border-slate-600 pl-2 text-xs text-slate-600 dark:text-slate-300 italic mt-1.5 leading-snug">
+                                  &ldquo;{item.handoverNote}&rdquo;
+                                </p>
+                              )}
+
+                              {item.resultStatus === "RETEST" && (
+                                <div className="pt-1">
+                                  <Badge
+                                    variant="outline"
+                                    className="bg-orange-50 text-orange-700 border-orange-200 text-[11px] gap-1"
+                                  >
+                                    <Clock className="w-3 h-3" />
+                                    Menunggu Retest ke CE
+                                  </Badge>
+                                </div>
+                              )}
+                            </div>
+                          </TableCell>
+
+                          {/* COL 3: MASUK LAB */}
+                          <TableCell className="align-top py-3.5 px-4 min-w-[165px] whitespace-nowrap">
+                            {item.labSubmittedAt ? (
+                              <div className="space-y-1">
+                                <div className="flex items-center gap-1.5 text-sm font-semibold text-blue-700 dark:text-blue-400">
+                                  <Calendar className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                                  <span>{formatWibDate(item.labSubmittedAt)}</span>
+                                </div>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400 pl-5">
+                                  Dicatat: {item.labSubmittedByName || "-"}
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200/80 px-2.5 py-1 rounded-full">
+                                <Clock className="w-3 h-3" />
+                                Belum Masuk Lab
+                              </span>
+                            )}
+                          </TableCell>
+
+                          {/* COL 4: STATUS & HASIL LAB */}
+                          <TableCell className="align-top py-3.5 px-4 min-w-[250px]">
+                            {item.resultStatus === "PASS" ? (
+                              <div className="space-y-1.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <Badge className="bg-emerald-600 text-white rounded-full px-2.5 py-0.5 text-xs font-semibold gap-1">
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    PASS
+                                  </Badge>
+                                  {item.hasRevisedResult && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setHistoryTarget(item)}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 text-[10px] font-medium hover:bg-amber-100"
+                                      title="Lihat riwayat revisi"
+                                    >
+                                      <AlertTriangle className="w-3 h-3" />
+                                      Direvisi
+                                    </button>
+                                  )}
+                                </div>
+                                {item.resultNote && (
+                                  <p className="border-l-2 border-emerald-300 dark:border-emerald-700 pl-2 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                                    {item.resultNote}
+                                  </p>
+                                )}
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  {item.resultByName || "-"} &bull; {formatWibDateTimeShort(item.resultAt)}
+                                </div>
+                              </div>
+                            ) : item.resultStatus === "RETEST" ? (
+                              <div className="space-y-1.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <Badge className="bg-rose-600 text-white rounded-full px-2.5 py-0.5 text-xs font-semibold gap-1">
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                    RETEST
+                                  </Badge>
+                                  {item.hasRevisedResult && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setHistoryTarget(item)}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 text-[10px] font-medium hover:bg-amber-100"
+                                      title="Lihat riwayat revisi"
+                                    >
+                                      <AlertTriangle className="w-3 h-3" />
+                                      Direvisi
+                                    </button>
+                                  )}
+                                </div>
+                                {item.resultNote && (
+                                  <p className="border-l-2 border-rose-400 pl-2 text-xs text-rose-800 dark:text-rose-200 leading-relaxed font-medium">
+                                    {item.resultNote}
+                                  </p>
+                                )}
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  {item.resultByName || "-"} &bull; {formatWibDateTimeShort(item.resultAt)}
+                                </div>
+                              </div>
+                            ) : item.resultStatus === "ON_TEST" ? (
+                              <div className="space-y-1.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <Badge
+                                    variant="outline"
+                                    className="bg-blue-50 text-blue-700 border-blue-200 rounded-full px-2.5 py-0.5 text-xs font-semibold gap-1"
+                                  >
+                                    <FlaskConical className="w-3.5 h-3.5" />
+                                    On Test
+                                  </Badge>
+                                  {item.hasRevisedResult && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setHistoryTarget(item)}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 text-[10px] font-medium hover:bg-amber-100"
+                                      title="Lihat riwayat revisi"
+                                    >
+                                      <AlertTriangle className="w-3 h-3" />
+                                      Direvisi
+                                    </button>
+                                  )}
+                                </div>
+                                {item.resultNote && (
+                                  <p className="border-l-2 border-slate-300 pl-2 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                                    {item.resultNote}
+                                  </p>
+                                )}
+                                {prevSummary && (
+                                  <div className="border-l-2 border-rose-300 pl-2 text-[11px] text-rose-700 dark:text-rose-300 leading-snug">
+                                    <span className="font-semibold">
+                                      Retest dari {getRoundLabel(prevSummary.round)}:
+                                    </span>{" "}
+                                    {prevSummary.retestNote
+                                      ? `"${prevSummary.retestNote}"`
+                                      : "Lihat History"}
                                   </div>
                                 )}
                               </div>
-                            </div>
-                          )}
-                        </TableCell>
-
-                        <TableCell className="text-sm text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                          {item.recipient || <span className="text-slate-400">-</span>}
-                        </TableCell>
-
-                        <TableCell className="min-w-[155px] whitespace-nowrap">
-                          {item.labSubmittedAt ? (
-                            <div className="space-y-0.5">
-                              <Badge
-                                variant="outline"
-                                className="bg-blue-50 text-blue-700 border-blue-200 font-mono text-[11px]"
-                              >
-                                {formatWibDate(item.labSubmittedAt)}
-                              </Badge>
-                              <div className="text-[11px] text-muted-foreground">
-                                Lab: {item.labSubmittedByName || "-"}
-                              </div>
-                            </div>
-                          ) : (
-                            <Badge
-                              variant="outline"
-                              className="bg-amber-50 text-amber-700 border-amber-200 text-[11px]"
-                            >
-                              Belum Masuk Lab
-                            </Badge>
-                          )}
-                        </TableCell>
-
-                        <TableCell className="min-w-[230px]">
-                          {item.resultStatus === "PASS" ? (
-                            <div className="space-y-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <Badge className="bg-emerald-600 text-white gap-1">
-                                  <CheckCircle2 className="w-3 h-3" />
-                                  PASS
-                                </Badge>
-                                {item.hasRevisedResult && (
-                                  <Badge
-                                    variant="outline"
-                                    className="bg-amber-50 text-amber-800 border-amber-300 text-[10px] gap-1"
-                                  >
-                                    <AlertTriangle className="w-3 h-3" />
-                                    Pernah Direvisi
-                                  </Badge>
-                                )}
-                              </div>
-                              {item.resultNote && (
-                                <p className="text-xs text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-gray-900/60 p-1.5 rounded border">
-                                  Note: {item.resultNote}
-                                </p>
-                              )}
-                              <div className="text-[11px] text-muted-foreground">
-                                Lab: {item.resultByName || "-"} • {formatWibDateTime(item.resultAt)}
-                              </div>
-                            </div>
-                          ) : item.resultStatus === "RETEST" ? (
-                            <div className="space-y-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <Badge className="bg-rose-600 text-white gap-1">
-                                  <RotateCcw className="w-3 h-3" />
-                                  RETEST
-                                </Badge>
-                                {item.hasRevisedResult && (
-                                  <Badge
-                                    variant="outline"
-                                    className="bg-amber-50 text-amber-800 border-amber-300 text-[10px] gap-1"
-                                  >
-                                    <AlertTriangle className="w-3 h-3" />
-                                    Pernah Direvisi
-                                  </Badge>
-                                )}
-                              </div>
-                              {item.resultNote && (
-                                <p className="text-xs text-rose-800 bg-rose-50/70 p-1.5 rounded border border-rose-200">
-                                  Note: {item.resultNote}
-                                </p>
-                              )}
-                              <div className="text-[11px] text-muted-foreground">
-                                Lab: {item.resultByName || "-"} • {formatWibDateTime(item.resultAt)}
-                              </div>
-                            </div>
-                          ) : item.resultStatus === "ON_TEST" ? (
-                            <div className="space-y-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
+                            ) : (
+                              <div className="space-y-1.5">
                                 <Badge
                                   variant="outline"
-                                  className="bg-indigo-50 text-indigo-700 border-indigo-200 gap-1"
+                                  className="bg-amber-50 text-amber-800 border-amber-200 rounded-full px-2.5 py-0.5 text-xs font-semibold"
                                 >
-                                  <FlaskConical className="w-3 h-3" />
-                                  On Test (Di Lab)
+                                  Menunggu ke Lab
                                 </Badge>
-                                {item.hasRevisedResult && (
-                                  <Badge
-                                    variant="outline"
-                                    className="bg-amber-50 text-amber-800 border-amber-300 text-[10px] gap-1"
-                                  >
-                                    <AlertTriangle className="w-3 h-3" />
-                                    Pernah Direvisi
-                                  </Badge>
+                                {prevSummary && (
+                                  <div className="border-l-2 border-rose-300 pl-2 text-[11px] text-rose-700 dark:text-rose-300 leading-snug">
+                                    <span className="font-semibold">
+                                      Retest dari {getRoundLabel(prevSummary.round)}:
+                                    </span>{" "}
+                                    {prevSummary.retestNote
+                                      ? `"${prevSummary.retestNote}"`
+                                      : "Lihat History"}
+                                  </div>
                                 )}
                               </div>
-                              {item.resultNote && (
-                                <p className="text-xs text-slate-700 bg-slate-50 p-1.5 rounded border">
-                                  Note: {item.resultNote}
-                                </p>
-                              )}
-                              {prevSummary && (
-                                <div className="text-[11px] text-rose-800 bg-rose-50/60 border border-rose-200 rounded px-2 py-1 leading-snug">
-                                  <span className="font-semibold">
-                                    Retest dari {getRoundLabel(prevSummary.round)}:
-                                  </span>{" "}
-                                  {prevSummary.retestNote
-                                    ? `"${prevSummary.retestNote}"`
-                                    : "Lihat History"}
-                                </div>
-                              )}
-                            </div>
-                          ) : (
-                            <div className="space-y-1">
-                              <span className="text-xs text-slate-400">Menunggu CE serah ke Lab</span>
-                              {prevSummary && (
-                                <div className="text-[11px] text-rose-800 bg-rose-50/60 border border-rose-200 rounded px-2 py-1 leading-snug">
-                                  <span className="font-semibold">
-                                    Retest dari {getRoundLabel(prevSummary.round)}:
-                                  </span>{" "}
-                                  {prevSummary.retestNote
-                                    ? `"${prevSummary.retestNote}"`
-                                    : "Lihat History"}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </TableCell>
-
-                        <TableCell className="text-right whitespace-nowrap">
-                          <div className="flex items-center justify-end gap-1.5">
-                            {/* Development Retest Handover to CE Button */}
-                            {canManage && isEligibleForHandover && (
-                              <Button
-                                size="sm"
-                                onClick={() => openHandoverModal([item])}
-                                className="h-8 gap-1 text-xs bg-blue-600 hover:bg-blue-700 text-white"
-                              >
-                                <Send className="w-3.5 h-3.5" />
-                                Handover Retest
-                              </Button>
                             )}
+                          </TableCell>
 
-                            {/* Akun Lab: Set/Edit Lab Date & Result */}
-                            {canUpdateResult && (
-                              <Button
-                                size="sm"
-                                onClick={() => openResultModal(item)}
-                                className={`h-8 gap-1 text-xs text-white ${
-                                  item.resultStatus === "PASS" || item.resultStatus === "RETEST"
-                                    ? "bg-amber-600 hover:bg-amber-700"
+                          {/* COL 5: AKSI */}
+                          <TableCell className="align-top py-3.5 px-4 w-[1%] whitespace-nowrap text-right">
+                            <div className="flex items-center justify-end gap-1.5">
+                              {/* Development Retest Handover to CE Button */}
+                              {canManage && isEligibleForHandover && (
+                                <Button
+                                  size="sm"
+                                  onClick={() => openHandoverModal([item])}
+                                  className="h-8 gap-1.5 text-xs bg-blue-600 hover:bg-blue-700 text-white"
+                                >
+                                  <Send className="w-3.5 h-3.5" />
+                                  Handover Retest
+                                </Button>
+                              )}
+
+                              {/* Akun Lab: Set/Edit Lab Date & Result */}
+                              {canUpdateResult && (
+                                <Button
+                                  size="sm"
+                                  variant={
+                                    item.resultStatus === "PASS" || item.resultStatus === "RETEST"
+                                      ? "outline"
+                                      : "default"
+                                  }
+                                  onClick={() => openResultModal(item)}
+                                  className={`h-8 gap-1.5 text-xs ${
+                                    item.resultStatus === "PASS" || item.resultStatus === "RETEST"
+                                      ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 hover:text-amber-900"
+                                      : item.resultStatus === "ON_TEST"
+                                        ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                                        : "bg-blue-600 hover:bg-blue-700 text-white"
+                                  }`}
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  {item.resultStatus === "PASS" || item.resultStatus === "RETEST"
+                                    ? "Revisi Hasil"
                                     : item.resultStatus === "ON_TEST"
-                                      ? "bg-emerald-600 hover:bg-emerald-700"
-                                      : "bg-blue-600 hover:bg-blue-700"
-                                }`}
-                              >
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                {item.resultStatus === "PASS" || item.resultStatus === "RETEST"
-                                  ? "Revisi Lab / Hasil"
-                                  : item.resultStatus === "ON_TEST"
-                                    ? "Input Hasil"
-                                    : "Tgl ke Lab / Hasil"}
-                              </Button>
-                            )}
+                                      ? "Input Hasil"
+                                      : "Tgl ke Lab"}
+                                </Button>
+                              )}
 
-                            {/* Item History Button (All Viewers) */}
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setHistoryTarget(item)}
-                              className="h-8 gap-1 text-xs"
-                              title="Lihat Timeline History Perubahan"
-                            >
-                              <History className="w-3.5 h-3.5" />
-                              History ({item.histories.length})
-                            </Button>
+                              <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5" />
 
-                            {/* Edit Metadata (Team Bottom / Admin) */}
-                            {canManage && (
+                              {/* Item History Button (All Viewers) */}
                               <Button
-                                size="icon"
-                                variant="ghost"
-                                onClick={() => openEditModal(item)}
-                                className="h-8 w-8 text-slate-500 hover:text-slate-900"
-                                title="Edit Model / Stage / Size"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setHistoryTarget(item)}
+                                className="h-8 gap-1.5 text-xs text-slate-700 dark:text-slate-200"
+                                title="Lihat Timeline History Perubahan"
                               >
-                                <Pencil className="w-4 h-4" />
+                                <History className="w-3.5 h-3.5" />
+                                History ({item.histories.length})
                               </Button>
-                            )}
 
-                            {/* Delete (SUPER_ADMIN Only) */}
-                            {isSuperAdmin && (
-                              <Button
-                                size="icon"
-                                variant="ghost"
-                                onClick={() => setDeleteTarget(item)}
-                                className="h-8 w-8 text-red-500 hover:text-red-700 hover:bg-red-50"
-                                title="Hapus Item (Super Admin)"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </Button>
-                            )}
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    )
-                  })
-                )}
-              </TableBody>
-            </Table>
+                              {/* Edit Metadata (Team Bottom / Admin) */}
+                              {canManage && (
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  onClick={() => openEditModal(item)}
+                                  className="h-8 w-8 text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
+                                  title="Edit Model / Stage / Size"
+                                >
+                                  <Pencil className="w-4 h-4" />
+                                </Button>
+                              )}
+
+                              {/* Delete (SUPER_ADMIN Only) */}
+                              {isSuperAdmin && (
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  onClick={() => setDeleteTarget(item)}
+                                  className="h-8 w-8 text-red-500 hover:text-red-700 hover:bg-red-50"
+                                  title="Hapus Item (Super Admin)"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </Button>
+                              )}
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+            <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-gray-900/50 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <span>
+                Menampilkan{" "}
+                <strong className="text-slate-700 dark:text-slate-200">
+                  {filteredItems.length}
+                </strong>{" "}
+                dari{" "}
+                <strong className="text-slate-700 dark:text-slate-200">{items.length}</strong> item
+              </span>
+              <span>
+                Total Sampel:{" "}
+                <strong className="text-slate-700 dark:text-slate-200 font-mono">
+                  {totalFilteredQty} pcs
+                </strong>
+              </span>
+            </div>
           </div>
         </TabsContent>
 
@@ -1434,140 +1518,167 @@ export default function LabTestPage() {
           </div>
 
           {/* History Table */}
-          <div className="rounded-lg border bg-white dark:bg-gray-800 shadow-sm overflow-x-auto">
-            <Table>
-              <TableHeader className="bg-slate-50 dark:bg-gray-900/50">
-                <TableRow>
-                  <TableHead>Waktu Server (WIB)</TableHead>
-                  <TableHead>Model / Stage / Size</TableHead>
-                  <TableHead>Ronde</TableHead>
-                  <TableHead>Aksi</TableHead>
-                  <TableHead>Perubahan Status</TableHead>
-                  <TableHead>Perubahan Catatan (Note)</TableHead>
-                  <TableHead>Pelaku</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredHistories.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">
-                      Belum ada catatan audit log yang sesuai.
-                    </TableCell>
+          <div className="rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-gray-800 shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader className="bg-slate-50/90 dark:bg-gray-900/70 border-b border-slate-200 dark:border-slate-700">
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 h-10 px-4">
+                      Waktu (WIB)
+                    </TableHead>
+                    <TableHead className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 h-10 px-4">
+                      Item &amp; Ronde
+                    </TableHead>
+                    <TableHead className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 h-10 px-4">
+                      Aksi
+                    </TableHead>
+                    <TableHead className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 h-10 px-4">
+                      Perubahan Status
+                    </TableHead>
+                    <TableHead className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 h-10 px-4">
+                      Catatan / Detail
+                    </TableHead>
+                    <TableHead className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 h-10 px-4">
+                      Pelaku
+                    </TableHead>
                   </TableRow>
-                ) : (
-                  filteredHistories.map((h) => {
-                    const actionCfg = ACTION_CONFIG[h.action] || {
-                      label: h.action,
-                      badgeClass: "bg-slate-100 text-slate-700",
-                    }
-                    const noteChanged =
-                      h.previousNote && h.previousNote !== h.newNote
+                </TableHeader>
+                <TableBody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {filteredHistories.length === 0 ? (
+                    <TableRow className="hover:bg-transparent">
+                      <TableCell colSpan={6} className="h-36 text-center text-muted-foreground">
+                        Belum ada catatan audit log yang sesuai.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    filteredHistories.map((h) => {
+                      const actionCfg = ACTION_CONFIG[h.action] || {
+                        label: h.action,
+                        badgeClass: "bg-slate-100 text-slate-700",
+                      }
+                      const noteChanged =
+                        h.previousNote && h.previousNote !== h.newNote
 
-                    return (
-                      <TableRow
-                        key={h.id}
-                        className={
-                          h.action === "RESULT_REVISED"
-                            ? "bg-amber-50/40 hover:bg-amber-50/70"
-                            : "hover:bg-slate-50/60"
-                        }
-                      >
-                        <TableCell className="text-xs font-mono whitespace-nowrap text-slate-600">
-                          {formatWibDateTime(h.createdAt)}
-                        </TableCell>
+                      return (
+                        <TableRow
+                          key={h.id}
+                          className={
+                            h.action === "RESULT_REVISED"
+                              ? "bg-amber-50/40 hover:bg-amber-50/70"
+                              : "hover:bg-slate-50/60 dark:hover:bg-slate-800/50"
+                          }
+                        >
+                          <TableCell className="align-top py-3 px-4 text-xs font-mono whitespace-nowrap text-slate-600 dark:text-slate-300">
+                            {formatWibDateTimeShort(h.createdAt)}
+                          </TableCell>
 
-                        <TableCell className="whitespace-nowrap">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-semibold text-sm uppercase">
-                              {h.model || "-"}
-                            </span>
-                            {h.stage && (
-                              <Badge
-                                variant="outline"
-                                className={`text-[10px] ${STAGE_BADGE_MAP[h.stage] || ""}`}
-                              >
-                                {h.stage}
-                              </Badge>
-                            )}
-                            {h.size && (
-                              <Badge variant="secondary" className="text-[10px] font-mono">
-                                {h.size}
-                              </Badge>
-                            )}
-                          </div>
-                        </TableCell>
+                          <TableCell className="align-top py-3 px-4 whitespace-nowrap">
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-bold text-sm uppercase text-slate-900 dark:text-slate-100">
+                                  {h.model || "-"}
+                                </span>
+                                {h.stage && (
+                                  <Badge
+                                    variant="outline"
+                                    className={`text-[10px] px-1.5 py-0 h-5 ${STAGE_BADGE_MAP[h.stage] || ""}`}
+                                  >
+                                    {h.stage}
+                                  </Badge>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                                {h.size && (
+                                  <span className="bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-slate-100 px-1.5 py-0.5 rounded font-mono font-semibold">
+                                    Sz {h.size}
+                                  </span>
+                                )}
+                                <span className="font-mono">{getRoundLabel(h.round)}</span>
+                              </div>
+                            </div>
+                          </TableCell>
 
-                        <TableCell className="whitespace-nowrap">
-                          <Badge variant="outline" className="font-mono text-[11px]">
-                            {getRoundLabel(h.round)}
-                          </Badge>
-                        </TableCell>
+                          <TableCell className="align-top py-3 px-4 whitespace-nowrap">
+                            <Badge variant="outline" className={`gap-1 ${actionCfg.badgeClass}`}>
+                              {h.action === "RESULT_REVISED" && (
+                                <ShieldAlert className="w-3 h-3" />
+                              )}
+                              {actionCfg.label}
+                            </Badge>
+                          </TableCell>
 
-                        <TableCell className="whitespace-nowrap">
-                          <Badge variant="outline" className={`gap-1 ${actionCfg.badgeClass}`}>
-                            {h.action === "RESULT_REVISED" && (
-                              <ShieldAlert className="w-3 h-3" />
-                            )}
-                            {actionCfg.label}
-                          </Badge>
-                        </TableCell>
-
-                        <TableCell className="text-xs whitespace-nowrap">
-                          {h.previousStatus ? (
-                            <span className="inline-flex items-center gap-1.5">
-                              <span className="text-slate-500">
-                                {getStatusDisplay(h.previousStatus)}
+                          <TableCell className="align-top py-3 px-4 text-xs whitespace-nowrap">
+                            {h.previousStatus ? (
+                              <span className="inline-flex items-center gap-1.5">
+                                <span className="text-slate-500">
+                                  {getStatusDisplay(h.previousStatus)}
+                                </span>
+                                <ArrowRight className="w-3 h-3 text-slate-400" />
+                                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                                  {getStatusDisplay(h.newStatus)}
+                                </span>
                               </span>
-                              <ArrowRight className="w-3 h-3 text-slate-400" />
-                              <span className="font-semibold text-slate-900">
+                            ) : (
+                              <span className="font-semibold text-slate-900 dark:text-slate-100">
                                 {getStatusDisplay(h.newStatus)}
                               </span>
-                            </span>
-                          ) : (
-                            <span className="font-semibold text-slate-900">
-                              {getStatusDisplay(h.newStatus)}
-                            </span>
-                          )}
-                        </TableCell>
+                            )}
+                          </TableCell>
 
-                        <TableCell className="text-xs max-w-[280px]">
-                          {h.action === "HANDED_OVER" && h.previousNote ? (
-                            <div className="space-y-1">
-                              <div className="text-rose-700 bg-rose-50/70 px-1.5 py-0.5 rounded">
-                                Alasan Retest Sebelumnya: {h.previousNote}
+                          <TableCell className="align-top py-3 px-4 text-xs max-w-[300px]">
+                            {h.action === "HANDED_OVER" && h.previousNote ? (
+                              <div className="space-y-1">
+                                <div className="text-rose-700 bg-rose-50/70 px-1.5 py-0.5 rounded">
+                                  Alasan Retest Sebelumnya: {h.previousNote}
+                                </div>
+                                <div className="font-medium text-indigo-900 bg-indigo-50/70 px-1.5 py-0.5 rounded">
+                                  Detail Handover Baru: {h.newNote || "-"}
+                                </div>
                               </div>
-                              <div className="font-medium text-indigo-900 bg-indigo-50/70 px-1.5 py-0.5 rounded">
-                                Detail Handover Baru: {h.newNote || "-"}
+                            ) : noteChanged ? (
+                              <div className="space-y-1">
+                                <div className="line-through text-slate-400">
+                                  Lama: {h.previousNote}
+                                </div>
+                                <div className="font-medium text-amber-900 bg-amber-100/70 px-1.5 py-0.5 rounded">
+                                  Baru: {h.newNote || "-"}
+                                </div>
                               </div>
-                            </div>
-                          ) : noteChanged ? (
-                            <div className="space-y-1">
-                              <div className="line-through text-slate-400">
-                                Lama: {h.previousNote}
-                              </div>
-                              <div className="font-medium text-amber-900 bg-amber-100/70 px-1.5 py-0.5 rounded">
-                                Baru: {h.newNote || "-"}
-                              </div>
-                            </div>
-                          ) : (
-                            <span className="text-slate-700">{h.newNote || "-"}</span>
-                          )}
-                        </TableCell>
+                            ) : (
+                              <span className="text-slate-700 dark:text-slate-300">
+                                {h.newNote || "-"}
+                              </span>
+                            )}
+                          </TableCell>
 
-                        <TableCell className="whitespace-nowrap">
-                          <div className="text-xs">
-                            <div className="font-semibold text-slate-900">{h.actorName}</div>
-                            <div className="text-muted-foreground font-mono text-[11px]">
-                              @{h.actorUsername} ({h.actorRole})
+                          <TableCell className="align-top py-3 px-4 whitespace-nowrap">
+                            <div className="text-xs">
+                              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                                {h.actorName}
+                              </div>
+                              <div className="text-muted-foreground font-mono text-[11px]">
+                                @{h.actorUsername} ({h.actorRole})
+                              </div>
                             </div>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    )
-                  })
-                )}
-              </TableBody>
-            </Table>
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+            <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-gray-900/50 border-t border-slate-200 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400">
+              Menampilkan{" "}
+              <strong className="text-slate-700 dark:text-slate-200">
+                {filteredHistories.length}
+              </strong>{" "}
+              dari{" "}
+              <strong className="text-slate-700 dark:text-slate-200">
+                {globalHistories.length}
+              </strong>{" "}
+              log audit
+            </div>
           </div>
         </TabsContent>
       </Tabs>
