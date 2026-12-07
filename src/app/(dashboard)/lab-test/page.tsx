@@ -81,6 +81,79 @@ import {
 
 const STAGES: LabStage[] = ["MST", "EXTREME", "FSR", "OTHER"]
 
+const STAGE_FILTER_LABELS: Record<string, string> = {
+  ALL: "Semua Stage",
+  MST: "MST (1 Size)",
+  EXTREME: "EXTREME (Multi)",
+  FSR: "FSR (1 Size)",
+  OTHER: "OTHER (Special Case)",
+}
+
+const STATUS_FILTER_LABELS: Record<string, string> = {
+  ALL: "Semua Status",
+  PENDING: "Di CE (Belum ke Lab)",
+  ON_TEST: "On Test (Di Lab)",
+  RETEST: "Perlu Retest",
+  PASS: "PASS",
+}
+
+const HISTORY_ACTION_FILTER_LABELS: Record<string, string> = {
+  ALL: "Semua Aktivitas",
+  CREATED: "Diberikan ke CE",
+  HANDED_OVER: "Retest ke CE",
+  SUBMITTED_TO_LAB: "Diserahkan ke Lab",
+  RESULT_PASS: "Hasil PASS",
+  RESULT_RETEST: "Hasil RETEST",
+  RESULT_REVISED: "Revisi Lab / Hasil",
+  INFO_UPDATED: "Edit Data Item",
+}
+
+function getRowAccentClass(resultStatus: string): string {
+  switch (resultStatus) {
+    case "PASS":
+      return "border-l-[3px] border-l-emerald-500 hover:bg-emerald-50/20 dark:hover:bg-emerald-950/20"
+    case "RETEST":
+      return "border-l-[3px] border-l-rose-500 bg-rose-50/20 dark:bg-rose-950/15 hover:bg-rose-50/40 dark:hover:bg-rose-950/25"
+    case "ON_TEST":
+      return "border-l-[3px] border-l-blue-500 hover:bg-blue-50/20 dark:hover:bg-blue-950/20"
+    default:
+      return "border-l-[3px] border-l-amber-400 hover:bg-slate-50/80 dark:hover:bg-slate-800/60"
+  }
+}
+
+function renderHistoryNoteContent(h: LabTestHistoryRecord) {
+  const noteChanged = h.previousNote && h.previousNote !== h.newNote
+  if (h.action === "HANDED_OVER" && h.previousNote) {
+    return (
+      <div className="space-y-1">
+        <div className="text-rose-700 bg-rose-50/70 px-1.5 py-0.5 rounded break-words">
+          Alasan Retest Sebelumnya: {h.previousNote}
+        </div>
+        <div className="font-medium text-indigo-900 bg-indigo-50/70 px-1.5 py-0.5 rounded break-words">
+          Detail Handover Baru: {h.newNote || "-"}
+        </div>
+      </div>
+    )
+  }
+  if (noteChanged) {
+    return (
+      <div className="space-y-1">
+        <div className="line-through text-slate-400 break-words">
+          Lama: {h.previousNote}
+        </div>
+        <div className="font-medium text-amber-900 bg-amber-100/70 px-1.5 py-0.5 rounded break-words">
+          Baru: {h.newNote || "-"}
+        </div>
+      </div>
+    )
+  }
+  return (
+    <span className="text-slate-700 dark:text-slate-300 break-words leading-relaxed">
+      {h.newNote || "-"}
+    </span>
+  )
+}
+
 const STAGE_BADGE_MAP: Record<string, string> = {
   MST: "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800",
   EXTREME:
@@ -776,7 +849,7 @@ export default function LabTestPage() {
       "Status Sesudah": getStatusDisplay(h.newStatus),
       "Note Sebelum": h.previousNote || "-",
       "Note Sesudah": h.newNote || "-",
-      "Nama Pelaku": h.actorName,
+      PIC: h.actorName,
       Username: h.actorUsername,
       Role: h.actorRole,
     }))
@@ -971,14 +1044,14 @@ export default function LabTestPage() {
 
       {/* Tabs: Tracking vs Global Immutable Audit History */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full space-y-4">
-        <TabsList className="grid w-full max-w-md grid-cols-2">
-          <TabsTrigger value="tracking" className="gap-1.5">
-            <FlaskConical className="w-4 h-4" />
-            Tracking Lab Test ({items.length})
+        <TabsList className="grid w-full max-w-md grid-cols-2 h-auto p-1">
+          <TabsTrigger value="tracking" className="text-xs sm:text-sm py-2 px-2 gap-1.5">
+            <FlaskConical className="w-4 h-4 shrink-0" />
+            <span className="truncate">Tracking Lab Test ({items.length})</span>
           </TabsTrigger>
-          <TabsTrigger value="history" className="gap-1.5">
-            <History className="w-4 h-4" />
-            Audit History Global ({globalHistories.length})
+          <TabsTrigger value="history" className="text-xs sm:text-sm py-2 px-2 gap-1.5">
+            <History className="w-4 h-4 shrink-0" />
+            <span className="truncate">Audit History Global ({globalHistories.length})</span>
           </TabsTrigger>
         </TabsList>
 
@@ -1003,8 +1076,10 @@ export default function LabTestPage() {
                   if (val) setStageFilter(val)
                 }}
               >
-                <SelectTrigger className="h-9 w-full sm:w-[150px]">
-                  <SelectValue placeholder="Stage" />
+                <SelectTrigger className="h-9 w-full sm:w-[165px]">
+                  <SelectValue placeholder="Stage">
+                    {STAGE_FILTER_LABELS[stageFilter] || stageFilter}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="ALL">Semua Stage</SelectItem>
@@ -1021,8 +1096,10 @@ export default function LabTestPage() {
                   if (val) setStatusFilter(val)
                 }}
               >
-                <SelectTrigger className="h-9 w-full sm:w-[190px]">
-                  <SelectValue placeholder="Filter Status" />
+                <SelectTrigger className="h-9 w-full sm:w-[195px]">
+                  <SelectValue placeholder="Filter Status">
+                    {STATUS_FILTER_LABELS[statusFilter] || statusFilter}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="ALL">Semua Status</SelectItem>
@@ -1048,9 +1125,256 @@ export default function LabTestPage() {
             )}
           </div>
 
-          {/* Tracking Table */}
+          {/* Tracking Table (Mobile Card View + Desktop Table) */}
           <div className="rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-gray-800 shadow-xs overflow-hidden">
-            <div className="overflow-x-auto">
+            {/* Mobile Cards (< md) */}
+            <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+              {filteredItems.length === 0 ? (
+                <div className="p-8 text-center flex flex-col items-center justify-center gap-2 text-muted-foreground">
+                  <FlaskConical className="w-8 h-8 text-slate-300 dark:text-slate-600" />
+                  <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+                    Belum ada data Lab Test yang cocok dengan filter.
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    Ubah filter pencarian atau tambahkan data penyerahan baru.
+                  </p>
+                </div>
+              ) : (
+                filteredItems.map((item) => {
+                  const isEligibleForHandover = item.resultStatus === "RETEST"
+                  const isChecked = selectedIds.includes(item.id)
+                  const prevSummary = getPreviousRoundSummary(item)
+                  const rowAccentClass = getRowAccentClass(item.resultStatus)
+
+                  return (
+                    <div key={`m-${item.id}`} className={`p-3.5 space-y-3 ${rowAccentClass}`}>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2 min-w-0">
+                          {showSelectionCol && isEligibleForHandover && (
+                            <Checkbox
+                              checked={isChecked}
+                              onCheckedChange={(checked) => {
+                                if (checked) {
+                                  setSelectedIds((prev) => [...prev, item.id])
+                                } else {
+                                  setSelectedIds((prev) => prev.filter((id) => id !== item.id))
+                                }
+                              }}
+                              aria-label={`Pilih ${item.model} ${item.size}`}
+                              className="mt-1 shrink-0"
+                            />
+                          )}
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase break-words">
+                                {item.model}
+                              </span>
+                              <Badge
+                                variant="outline"
+                                className={`text-[10px] font-semibold px-1.5 py-0 h-5 ${STAGE_BADGE_MAP[item.stage] || ""}`}
+                              >
+                                {item.stage}
+                              </Badge>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
+                              <span>
+                                Size{" "}
+                                <span className="bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-slate-100 px-1.5 py-0.5 rounded font-mono font-bold">
+                                  {item.size}
+                                </span>
+                              </span>
+                              <span className="text-slate-300">&bull;</span>
+                              <span>
+                                Qty <strong className="font-mono text-slate-900 dark:text-slate-100">{item.qty}</strong>
+                              </span>
+                              <span className="text-slate-300">&bull;</span>
+                              <span className="font-mono text-[11px]">{getRoundLabel(item.currentRound)}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          {item.resultStatus === "PASS" ? (
+                            <Badge className="bg-emerald-600 text-white rounded-full px-2.5 py-0.5 text-[11px] font-semibold gap-1">
+                              <CheckCircle2 className="w-3 h-3" />
+                              PASS
+                            </Badge>
+                          ) : item.resultStatus === "RETEST" ? (
+                            <Badge className="bg-rose-600 text-white rounded-full px-2.5 py-0.5 text-[11px] font-semibold gap-1">
+                              <RotateCcw className="w-3 h-3" />
+                              RETEST
+                            </Badge>
+                          ) : item.resultStatus === "ON_TEST" ? (
+                            <Badge
+                              variant="outline"
+                              className="bg-blue-50 text-blue-700 border-blue-200 rounded-full px-2.5 py-0.5 text-[11px] font-semibold gap-1"
+                            >
+                              <FlaskConical className="w-3 h-3" />
+                              On Test
+                            </Badge>
+                          ) : (
+                            <Badge
+                              variant="outline"
+                              className="bg-amber-50 text-amber-800 border-amber-200 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                            >
+                              Menunggu ke Lab
+                            </Badge>
+                          )}
+                          {item.hasRevisedResult && (
+                            <button
+                              type="button"
+                              onClick={() => setHistoryTarget(item)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 text-[10px] font-medium"
+                            >
+                              <AlertTriangle className="w-2.5 h-2.5" />
+                              Direvisi
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2.5 bg-slate-50/90 dark:bg-gray-900/50 rounded-lg p-2.5 text-xs">
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                            Serah ke CE
+                          </div>
+                          <div className="font-semibold text-slate-800 dark:text-slate-100">
+                            {formatWibDate(item.submittedAt || item.createdAt)}
+                          </div>
+                          <div className="text-[11px] text-slate-600 dark:text-slate-300 break-words">
+                            Penerima: <strong className="text-slate-800 dark:text-slate-100">{item.recipient || "-"}</strong>
+                          </div>
+                          <div className="text-[10px] text-slate-400 break-words">
+                            Oleh {item.submittedByName || "-"}
+                          </div>
+                        </div>
+
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                            Masuk Lab &amp; Hasil
+                          </div>
+                          <div className="font-semibold text-blue-700 dark:text-blue-400">
+                            {item.labSubmittedAt ? formatWibDate(item.labSubmittedAt) : "Belum Masuk Lab"}
+                          </div>
+                          {item.resultAt && (
+                            <div className="text-[11px] text-slate-700 dark:text-slate-200">
+                              Hasil: <strong>{formatWibDate(item.resultAt)}</strong>
+                            </div>
+                          )}
+                          {(item.resultByName || item.labSubmittedByName) && (
+                            <div className="text-[10px] text-slate-400 break-words">
+                              Lab: {item.resultByName || item.labSubmittedByName}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {(item.handoverNote || item.resultNote || (prevSummary && (item.resultStatus === "PENDING" || item.resultStatus === "ON_TEST"))) && (
+                        <div className="space-y-1.5 text-xs">
+                          {item.handoverNote && (
+                            <p className="border-l-2 border-slate-300 pl-2 text-slate-600 dark:text-slate-300 italic break-words">
+                              Dev: &ldquo;{item.handoverNote}&rdquo;
+                            </p>
+                          )}
+                          {item.resultNote && (
+                            <p
+                              className={`border-l-2 pl-2 break-words ${
+                                item.resultStatus === "RETEST"
+                                  ? "border-rose-400 text-rose-800 font-medium"
+                                  : item.resultStatus === "PASS"
+                                    ? "border-emerald-300 text-slate-700 dark:text-slate-200"
+                                    : "border-slate-300 text-slate-700 dark:text-slate-200"
+                              }`}
+                            >
+                              Lab: {item.resultNote}
+                            </p>
+                          )}
+                          {prevSummary &&
+                            (item.resultStatus === "PENDING" || item.resultStatus === "ON_TEST") && (
+                              <div className="border-l-2 border-rose-300 pl-2 text-[11px] text-rose-700 break-words">
+                                <strong>Retest dari {getRoundLabel(prevSummary.round)}:</strong>{" "}
+                                {prevSummary.retestNote ? `"${prevSummary.retestNote}"` : "Lihat History"}
+                              </div>
+                            )}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        {canManage && isEligibleForHandover && (
+                          <Button
+                            size="sm"
+                            onClick={() => openHandoverModal([item])}
+                            className="h-8 gap-1.5 text-xs bg-blue-600 hover:bg-blue-700 text-white"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            Handover Retest
+                          </Button>
+                        )}
+                        {canUpdateResult && (
+                          <Button
+                            size="sm"
+                            variant={
+                              item.resultStatus === "PASS" || item.resultStatus === "RETEST"
+                                ? "outline"
+                                : "default"
+                            }
+                            onClick={() => openResultModal(item)}
+                            className={`h-8 gap-1.5 text-xs ${
+                              item.resultStatus === "PASS" || item.resultStatus === "RETEST"
+                                ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                                : item.resultStatus === "ON_TEST"
+                                  ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                                  : "bg-blue-600 hover:bg-blue-700 text-white"
+                            }`}
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            {item.resultStatus === "PASS" || item.resultStatus === "RETEST"
+                              ? "Revisi Hasil"
+                              : item.resultStatus === "ON_TEST"
+                                ? "Input Hasil"
+                                : "Tgl ke Lab"}
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setHistoryTarget(item)}
+                          className="h-8 gap-1 text-xs"
+                        >
+                          <History className="w-3.5 h-3.5" />
+                          History ({item.histories.length})
+                        </Button>
+                        {canManage && (
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            onClick={() => openEditModal(item)}
+                            className="h-8 w-8 text-slate-500"
+                            title="Edit Model / Stage / Size"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </Button>
+                        )}
+                        {isSuperAdmin && (
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            onClick={() => setDeleteTarget(item)}
+                            className="h-8 w-8 text-red-500"
+                            title="Hapus Item (Super Admin)"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })
+              )}
+            </div>
+
+            {/* Desktop Table (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
               <Table>
                 <TableHeader className="bg-slate-50/90 dark:bg-gray-900/70 border-b border-slate-200 dark:border-slate-700">
                   <TableRow className="hover:bg-transparent">
@@ -1092,7 +1416,7 @@ export default function LabTestPage() {
                     <TableRow className="hover:bg-transparent">
                       <TableCell
                         colSpan={showSelectionCol ? 6 : 5}
-                        className="h-40 text-center"
+                        className="h-40 text-center whitespace-normal"
                       >
                         <div className="flex flex-col items-center justify-center gap-2 text-muted-foreground">
                           <FlaskConical className="w-8 h-8 text-slate-300 dark:text-slate-600" />
@@ -1110,14 +1434,7 @@ export default function LabTestPage() {
                       const isEligibleForHandover = item.resultStatus === "RETEST"
                       const isChecked = selectedIds.includes(item.id)
                       const prevSummary = getPreviousRoundSummary(item)
-                      const rowAccentClass =
-                        item.resultStatus === "PASS"
-                          ? "border-l-[3px] border-l-emerald-500 hover:bg-emerald-50/20 dark:hover:bg-emerald-950/20"
-                          : item.resultStatus === "RETEST"
-                            ? "border-l-[3px] border-l-rose-500 bg-rose-50/20 dark:bg-rose-950/15 hover:bg-rose-50/40 dark:hover:bg-rose-950/25"
-                            : item.resultStatus === "ON_TEST"
-                              ? "border-l-[3px] border-l-blue-500 hover:bg-blue-50/20 dark:hover:bg-blue-950/20"
-                              : "border-l-[3px] border-l-amber-400 hover:bg-slate-50/80 dark:hover:bg-slate-800/60"
+                      const rowAccentClass = getRowAccentClass(item.resultStatus)
 
                       return (
                         <TableRow
@@ -1147,7 +1464,7 @@ export default function LabTestPage() {
                           )}
 
                           {/* COL 1: MODEL & SAMPEL */}
-                          <TableCell className="align-top py-3.5 px-4 min-w-[215px]">
+                          <TableCell className="align-top py-3.5 px-4 min-w-[215px] whitespace-normal break-words">
                             <div className="space-y-1.5">
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="text-sm font-bold text-slate-900 dark:text-slate-100 tracking-tight uppercase">
@@ -1202,7 +1519,7 @@ export default function LabTestPage() {
                           </TableCell>
 
                           {/* COL 2: SERAH KE CE (DEV) */}
-                          <TableCell className="align-top py-3.5 px-4 min-w-[215px]">
+                          <TableCell className="align-top py-3.5 px-4 min-w-[215px] max-w-[260px] whitespace-normal break-words">
                             <div className="space-y-1">
                               <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap">
                                 <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -1224,7 +1541,7 @@ export default function LabTestPage() {
                               </div>
 
                               {item.handoverNote && (
-                                <p className="border-l-2 border-slate-300 dark:border-slate-600 pl-2 text-xs text-slate-600 dark:text-slate-300 italic mt-1.5 leading-snug">
+                                <p className="border-l-2 border-slate-300 dark:border-slate-600 pl-2 text-xs text-slate-600 dark:text-slate-300 italic mt-1.5 leading-snug break-words">
                                   &ldquo;{item.handoverNote}&rdquo;
                                 </p>
                               )}
@@ -1244,10 +1561,10 @@ export default function LabTestPage() {
                           </TableCell>
 
                           {/* COL 3: MASUK LAB */}
-                          <TableCell className="align-top py-3.5 px-4 min-w-[165px] whitespace-nowrap">
+                          <TableCell className="align-top py-3.5 px-4 min-w-[165px] whitespace-normal break-words">
                             {item.labSubmittedAt ? (
                               <div className="space-y-1">
-                                <div className="flex items-center gap-1.5 text-sm font-semibold text-blue-700 dark:text-blue-400">
+                                <div className="flex items-center gap-1.5 text-sm font-semibold text-blue-700 dark:text-blue-400 whitespace-nowrap">
                                   <Calendar className="w-3.5 h-3.5 text-blue-500 shrink-0" />
                                   <span>{formatWibDate(item.labSubmittedAt)}</span>
                                 </div>
@@ -1256,7 +1573,7 @@ export default function LabTestPage() {
                                 </div>
                               </div>
                             ) : (
-                              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200/80 px-2.5 py-1 rounded-full">
+                              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200/80 px-2.5 py-1 rounded-full whitespace-nowrap">
                                 <Clock className="w-3 h-3" />
                                 Belum Masuk Lab
                               </span>
@@ -1264,7 +1581,7 @@ export default function LabTestPage() {
                           </TableCell>
 
                           {/* COL 4: STATUS & HASIL LAB */}
-                          <TableCell className="align-top py-3.5 px-4 min-w-[250px]">
+                          <TableCell className="align-top py-3.5 px-4 min-w-[250px] max-w-[320px] whitespace-normal break-words">
                             {item.resultStatus === "PASS" ? (
                               <div className="space-y-1.5">
                                 <div className="flex flex-wrap items-center gap-1.5">
@@ -1513,7 +1830,7 @@ export default function LabTestPage() {
             <div className="relative flex-1 max-w-md">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
               <Input
-                placeholder="Cari model, size, pelaku, atau isi catatan..."
+                placeholder="Cari model, size, PIC, atau isi catatan..."
                 value={historySearch}
                 onChange={(e) => setHistorySearch(e.target.value)}
                 className="pl-9 h-9"
@@ -1527,7 +1844,9 @@ export default function LabTestPage() {
               }}
             >
               <SelectTrigger className="h-9 w-full sm:w-[220px]">
-                <SelectValue placeholder="Filter Jenis Aksi" />
+                <SelectValue placeholder="Filter Jenis Aksi">
+                  {HISTORY_ACTION_FILTER_LABELS[historyActionFilter] || historyActionFilter}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="ALL">Semua Aktivitas</SelectItem>
@@ -1542,9 +1861,102 @@ export default function LabTestPage() {
             </Select>
           </div>
 
-          {/* History Table */}
+          {/* History Table (Mobile Card View + Desktop Table) */}
           <div className="rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-gray-800 shadow-xs overflow-hidden">
-            <div className="overflow-x-auto">
+            {/* Mobile Cards (< md) */}
+            <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+              {filteredHistories.length === 0 ? (
+                <div className="p-8 text-center text-sm text-muted-foreground">
+                  Belum ada catatan audit log yang sesuai.
+                </div>
+              ) : (
+                filteredHistories.map((h) => {
+                  const actionCfg = ACTION_CONFIG[h.action] || {
+                    label: h.action,
+                    badgeClass: "bg-slate-100 text-slate-700",
+                  }
+
+                  return (
+                    <div
+                      key={`mh-${h.id}`}
+                      className={`p-3.5 space-y-2.5 ${
+                        h.action === "RESULT_REVISED" ? "bg-amber-50/40" : ""
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant="outline" className={`text-[10px] gap-1 ${actionCfg.badgeClass}`}>
+                            {h.action === "RESULT_REVISED" && <ShieldAlert className="w-3 h-3" />}
+                            {actionCfg.label}
+                          </Badge>
+                          <Badge variant="outline" className="font-mono text-[10px]">
+                            {getRoundLabel(h.round)}
+                          </Badge>
+                        </div>
+                        <span className="text-[11px] font-mono text-slate-500">
+                          {formatWibDateTimeShort(h.createdAt)}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold text-sm uppercase text-slate-900 dark:text-slate-100">
+                          {h.model || "-"}
+                        </span>
+                        {h.stage && (
+                          <Badge
+                            variant="outline"
+                            className={`text-[10px] px-1.5 py-0 h-5 ${STAGE_BADGE_MAP[h.stage] || ""}`}
+                          >
+                            {h.stage}
+                          </Badge>
+                        )}
+                        {h.size && (
+                          <span className="bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-slate-100 px-1.5 py-0.5 rounded font-mono text-[11px] font-semibold">
+                            Sz {h.size}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="text-xs flex flex-wrap items-center gap-1.5">
+                        <span className="text-slate-400">Status:</span>
+                        {h.previousStatus ? (
+                          <span className="inline-flex flex-wrap items-center gap-1.5">
+                            <span className="text-slate-500">{getStatusDisplay(h.previousStatus)}</span>
+                            <ArrowRight className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span className="font-semibold text-slate-900 dark:text-slate-100">
+                              {getStatusDisplay(h.newStatus)}
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="font-semibold text-slate-900 dark:text-slate-100">
+                            {getStatusDisplay(h.newStatus)}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="text-xs bg-slate-50/90 dark:bg-gray-900/50 rounded-lg p-2.5 border border-slate-100 dark:border-slate-700 break-words">
+                        {renderHistoryNoteContent(h)}
+                      </div>
+
+                      <div className="text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-1.5 break-words">
+                        <span className="font-semibold text-slate-500 uppercase text-[10px] tracking-wider">
+                          PIC:
+                        </span>
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">
+                          {h.actorName}
+                        </span>
+                        <span className="font-mono text-[11px] text-muted-foreground">
+                          @{h.actorUsername} ({h.actorRole})
+                        </span>
+                      </div>
+                    </div>
+                  )
+                })
+              )}
+            </div>
+
+            {/* Desktop Table (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
               <Table>
                 <TableHeader className="bg-slate-50/90 dark:bg-gray-900/70 border-b border-slate-200 dark:border-slate-700">
                   <TableRow className="hover:bg-transparent">
@@ -1564,14 +1976,14 @@ export default function LabTestPage() {
                       Catatan / Detail
                     </TableHead>
                     <TableHead className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 h-10 px-4">
-                      Pelaku
+                      PIC
                     </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {filteredHistories.length === 0 ? (
                     <TableRow className="hover:bg-transparent">
-                      <TableCell colSpan={6} className="h-36 text-center text-muted-foreground">
+                      <TableCell colSpan={6} className="h-36 text-center text-muted-foreground whitespace-normal">
                         Belum ada catatan audit log yang sesuai.
                       </TableCell>
                     </TableRow>
@@ -1581,8 +1993,6 @@ export default function LabTestPage() {
                         label: h.action,
                         badgeClass: "bg-slate-100 text-slate-700",
                       }
-                      const noteChanged =
-                        h.previousNote && h.previousNote !== h.newNote
 
                       return (
                         <TableRow
@@ -1650,38 +2060,16 @@ export default function LabTestPage() {
                             )}
                           </TableCell>
 
-                          <TableCell className="align-top py-3 px-4 text-xs max-w-[300px]">
-                            {h.action === "HANDED_OVER" && h.previousNote ? (
-                              <div className="space-y-1">
-                                <div className="text-rose-700 bg-rose-50/70 px-1.5 py-0.5 rounded">
-                                  Alasan Retest Sebelumnya: {h.previousNote}
-                                </div>
-                                <div className="font-medium text-indigo-900 bg-indigo-50/70 px-1.5 py-0.5 rounded">
-                                  Detail Handover Baru: {h.newNote || "-"}
-                                </div>
-                              </div>
-                            ) : noteChanged ? (
-                              <div className="space-y-1">
-                                <div className="line-through text-slate-400">
-                                  Lama: {h.previousNote}
-                                </div>
-                                <div className="font-medium text-amber-900 bg-amber-100/70 px-1.5 py-0.5 rounded">
-                                  Baru: {h.newNote || "-"}
-                                </div>
-                              </div>
-                            ) : (
-                              <span className="text-slate-700 dark:text-slate-300">
-                                {h.newNote || "-"}
-                              </span>
-                            )}
+                          <TableCell className="align-top py-3 px-4 text-xs min-w-[240px] max-w-[340px] whitespace-normal break-words">
+                            {renderHistoryNoteContent(h)}
                           </TableCell>
 
-                          <TableCell className="align-top py-3 px-4 whitespace-nowrap">
+                          <TableCell className="align-top py-3 px-4 min-w-[170px] whitespace-normal break-words">
                             <div className="text-xs">
                               <div className="font-semibold text-slate-900 dark:text-slate-100">
                                 {h.actorName}
                               </div>
-                              <div className="text-muted-foreground font-mono text-[11px]">
+                              <div className="text-muted-foreground font-mono text-[11px] break-all">
                                 @{h.actorUsername} ({h.actorRole})
                               </div>
                             </div>
@@ -2552,8 +2940,8 @@ export default function LabTestPage() {
                       )}
 
                       <div className="text-[11px] text-muted-foreground pt-0.5">
-                        Pelaku: <strong className="text-slate-700">{h.actorName}</strong> (
-                        <span className="font-mono">@{h.actorUsername}</span> • {h.actorRole})
+                        PIC: <strong className="text-slate-700">{h.actorName}</strong> (
+                        <span className="font-mono">@{h.actorUsername}</span> &bull; {h.actorRole})
                       </div>
                     </div>
                   )
