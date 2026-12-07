@@ -14,7 +14,10 @@ export const PERMISSIONS = [
   { id: "VIEW_TRACKING", label: "Lihat Tracking Pembelian" },
   { id: "MANAGE_TRACKING", label: "Kelola Tracking Pembelian" },
   { id: "VIEW_SHOE_LAST", label: "Lihat Shoe Last" },
-  { id: "MANAGE_SHOE_LAST", label: "Kelola Shoe Last" }
+  { id: "MANAGE_SHOE_LAST", label: "Kelola Shoe Last" },
+  { id: "VIEW_LAB_TEST", label: "Lihat Lab Test (Read-Only)" },
+  { id: "MANAGE_LAB_TEST", label: "Kelola Lab Test (Input & Serah Team Bottom)" },
+  { id: "UPDATE_LAB_TEST_RESULT", label: "Update Hasil Lab Test (Khusus Lab: Pass / Retest + Note)" }
 ] as const;
 
 export type PermissionId = typeof PERMISSIONS[number]["id"];

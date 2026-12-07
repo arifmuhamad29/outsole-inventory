@@ -419,3 +419,65 @@ model SystemSetting {
   updatedAt DateTime @updatedAt
 }
 
+// ============================================================
+// MODULE: Lab Test Tracking & Immutable Audit History
+// Tracks whether Team Bottom has submitted outsole samples to Lab
+// and tracks PASS / RETEST results + notes with append-only history.
+// ============================================================
+model LabTest {
+  id              String           @id @default(cuid())
+  model           String
+  size            String
+  stage           String           // "MST", "EXTREME", or "FSR"
+  currentRound    Int              @default(1)
+  handoverStatus  String           @default("PENDING") // "PENDING" | "SUBMITTED"
+  resultStatus    String           @default("PENDING") // "PENDING" | "ON_TEST" | "PASS" | "RETEST"
+  resultNote      String?
+
+  submittedAt     DateTime?
+  submittedById   String?
+  submittedByName String?
+  handoverNote    String?
+
+  resultAt        DateTime?
+  resultById      String?
+  resultByName    String?
+
+  createdById     String?
+  createdByName   String?
+
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  histories       LabTestHistory[]
+
+  @@unique([model, stage, size])
+  @@index([model])
+  @@index([stage])
+  @@index([handoverStatus])
+  @@index([resultStatus])
+  @@index([updatedAt])
+}
+
+model LabTestHistory {
+  id              String   @id @default(cuid())
+  labTestId       String
+  labTest         LabTest  @relation(fields: [labTestId], references: [id], onDelete: Cascade)
+  round           Int      @default(1)
+  action          String   // "CREATED" | "HANDED_OVER" | "RESULT_PASS" | "RESULT_RETEST" | "RESULT_REVISED" | "INFO_UPDATED"
+  previousStatus  String?
+  newStatus       String?
+  previousNote    String?
+  newNote         String?
+  actorId         String?
+  actorName       String
+  actorUsername   String
+  actorRole       String
+  createdAt       DateTime @default(now())
+
+  @@index([labTestId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+

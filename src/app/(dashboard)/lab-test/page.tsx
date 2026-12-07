@@ -1,0 +1,1860 @@
+"use client"
+
+import { useCallback, useEffect, useMemo, useState, useTransition } from "react"
+import * as XLSX from "xlsx"
+import { toast } from "sonner"
+import {
+  FlaskConical,
+  Plus,
+  Search,
+  Send,
+  CheckCircle2,
+  RotateCcw,
+  Clock,
+  History,
+  ShieldCheck,
+  ShieldAlert,
+  Pencil,
+  Trash2,
+  Loader2,
+  RefreshCw,
+  FileSpreadsheet,
+  Lock,
+  ArrowRight,
+  X,
+  AlertTriangle,
+  PackageCheck,
+} from "lucide-react"
+import {
+  getLabTestDataAction,
+  createLabTestAction,
+  handoverToLabAction,
+  updateLabTestResultAction,
+  updateLabTestMetadataAction,
+  deleteLabTestAction,
+  LabStage,
+  LabTestActorCapabilities,
+  LabTestHistoryRecord,
+  LabTestRecord,
+} from "@/app/actions/lab-test"
+import { Card, CardContent } from "@/components/ui/card"
+import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+
+const STAGES: LabStage[] = ["MST", "EXTREME", "FSR"]
+
+const STAGE_BADGE_MAP: Record<string, string> = {
+  MST: "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800",
+  EXTREME:
+    "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-800",
+  FSR: "bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/50 dark:text-teal-300 dark:border-teal-800",
+}
+
+const ACTION_CONFIG: Record<string, { label: string; badgeClass: string }> = {
+  CREATED: {
+    label: "DIBUAT",
+    badgeClass: "bg-slate-100 text-slate-700 border-slate-300",
+  },
+  HANDED_OVER: {
+    label: "DISERAHKAN KE LAB",
+    badgeClass: "bg-blue-50 text-blue-700 border-blue-200",
+  },
+  RESULT_PASS: {
+    label: "HASIL: PASS",
+    badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  },
+  RESULT_RETEST: {
+    label: "HASIL: RETEST",
+    badgeClass: "bg-rose-50 text-rose-700 border-rose-200",
+  },
+  RESULT_REVISED: {
+    label: "REVISI HASIL / NOTE",
+    badgeClass: "bg-amber-50 text-amber-800 border-amber-300 font-semibold",
+  },
+  INFO_UPDATED: {
+    label: "EDIT DATA",
+    badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200",
+  },
+}
+
+function formatWibDateTime(isoString: string | null | undefined): string {
+  if (!isoString) return "-"
+  const d = new Date(isoString)
+  if (isNaN(d.getTime())) return "-"
+  return `${d.toLocaleString("id-ID", {
+    timeZone: "Asia/Jakarta",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  })} WIB`
+}
+
+function getRoundLabel(round: number): string {
+  if (round <= 1) return "Test #1"
+  return `Retest #${round - 1}`
+}
+
+function getStatusDisplay(status: string | null | undefined): string {
+  switch (status) {
+    case "PENDING":
+      return "Belum Diserahkan"
+    case "ON_TEST":
+      return "On Test (Di Lab)"
+    case "PASS":
+      return "PASS"
+    case "RETEST":
+      return "RETEST"
+    default:
+      return status || "-"
+  }
+}
+
+export default function LabTestPage() {
+  const [items, setItems] = useState<LabTestRecord[]>([])
+  const [globalHistories, setGlobalHistories] = useState<LabTestHistoryRecord[]>([])
+  const [modelSuggestions, setModelSuggestions] = useState<string[]>([])
+  const [capabilities, setCapabilities] = useState<LabTestActorCapabilities | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [isPending, startTransition] = useTransition()
+
+  // Main UI Tabs & Filters
+  const [activeTab, setActiveTab] = useState("tracking")
+  const [searchQuery, setSearchQuery] = useState("")
+  const [stageFilter, setStageFilter] = useState("ALL")
+  const [statusFilter, setStatusFilter] = useState("ALL")
+
+  // History Tab Filters
+  const [historySearch, setHistorySearch] = useState("")
+  const [historyActionFilter, setHistoryActionFilter] = useState("ALL")
+
+  // Bulk Selection for Handover (Team Bottom)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+
+  // Create Dialog State
+  const [isCreateOpen, setIsCreateOpen] = useState(false)
+  const [createModel, setCreateModel] = useState("")
+  const [createStage, setCreateStage] = useState<LabStage>("MST")
+  const [createSingleSize, setCreateSingleSize] = useState("")
+  const [extremeSizeDraft, setExtremeSizeDraft] = useState("")
+  const [extremeSizes, setExtremeSizes] = useState<string[]>([])
+  const [createHandoverNow, setCreateHandoverNow] = useState(false)
+  const [createNote, setCreateNote] = useState("")
+
+  // Handover Dialog State
+  const [handoverTargets, setHandoverTargets] = useState<LabTestRecord[]>([])
+  const [handoverNote, setHandoverNote] = useState("")
+
+  // Update / Revise Result Dialog State (Lab Account)
+  const [resultTarget, setResultTarget] = useState<LabTestRecord | null>(null)
+  const [resultChoice, setResultChoice] = useState<"PASS" | "RETEST">("PASS")
+  const [resultNoteInput, setResultNoteInput] = useState("")
+
+  // Item History Timeline Modal
+  const [historyTarget, setHistoryTarget] = useState<LabTestRecord | null>(null)
+
+  // Edit Metadata Modal
+  const [editTarget, setEditTarget] = useState<LabTestRecord | null>(null)
+  const [editModel, setEditModel] = useState("")
+  const [editStage, setEditStage] = useState<LabStage>("MST")
+  const [editSize, setEditSize] = useState("")
+
+  // Delete AlertDialog (SUPER_ADMIN only)
+  const [deleteTarget, setDeleteTarget] = useState<LabTestRecord | null>(null)
+
+  const loadData = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setLoading(true)
+    try {
+      const res = await getLabTestDataAction()
+      if (!res.success) {
+        setErrorMessage(res.message || "Gagal memuat data Lab Test.")
+      } else {
+        setErrorMessage(null)
+        setItems(res.items)
+        setGlobalHistories(res.globalHistories)
+        setModelSuggestions(res.modelSuggestions)
+        setCapabilities(res.capabilities)
+        setHistoryTarget((prev) => (prev ? res.items.find((i) => i.id === prev.id) || prev : null))
+        setSelectedIds((prev) => prev.filter((id) => res.items.some((i) => i.id === id)))
+      }
+    } catch {
+      setErrorMessage("Terjadi kesalahan saat menghubungi server.")
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadData(true)
+  }, [loadData])
+
+  // KPI metrics
+  const kpi = useMemo(() => {
+    const total = items.length
+    const pendingHandover = items.filter((i) => i.handoverStatus === "PENDING").length
+    const onTest = items.filter(
+      (i) => i.handoverStatus === "SUBMITTED" && i.resultStatus === "ON_TEST"
+    ).length
+    const retest = items.filter((i) => i.resultStatus === "RETEST").length
+    const pass = items.filter((i) => i.resultStatus === "PASS").length
+    return { total, pendingHandover, onTest, retest, pass }
+  }, [items])
+
+  // Filtered Tracking Items
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    return items.filter((item) => {
+      if (stageFilter !== "ALL" && item.stage !== stageFilter) return false
+      if (statusFilter === "PENDING" && item.handoverStatus !== "PENDING") return false
+      if (
+        statusFilter === "ON_TEST" &&
+        !(item.handoverStatus === "SUBMITTED" && item.resultStatus === "ON_TEST")
+      ) {
+        return false
+      }
+      if (statusFilter === "RETEST" && item.resultStatus !== "RETEST") return false
+      if (statusFilter === "PASS" && item.resultStatus !== "PASS") return false
+
+      if (!q) return true
+      return (
+        item.model.toLowerCase().includes(q) ||
+        item.size.toLowerCase().includes(q) ||
+        item.stage.toLowerCase().includes(q) ||
+        (item.resultNote || "").toLowerCase().includes(q) ||
+        (item.handoverNote || "").toLowerCase().includes(q) ||
+        (item.submittedByName || "").toLowerCase().includes(q) ||
+        (item.resultByName || "").toLowerCase().includes(q)
+      )
+    })
+  }, [items, searchQuery, stageFilter, statusFilter])
+
+  // Eligible items for handover among currently filtered rows
+  const eligibleFilteredIds = useMemo(
+    () =>
+      filteredItems
+        .filter((i) => i.handoverStatus === "PENDING" || i.resultStatus === "RETEST")
+        .map((i) => i.id),
+    [filteredItems]
+  )
+
+  const allEligibleSelected =
+    eligibleFilteredIds.length > 0 &&
+    eligibleFilteredIds.every((id) => selectedIds.includes(id))
+
+  // Filtered Global History
+  const filteredHistories = useMemo(() => {
+    const q = historySearch.trim().toLowerCase()
+    return globalHistories.filter((h) => {
+      if (historyActionFilter !== "ALL" && h.action !== historyActionFilter) return false
+      if (!q) return true
+      return (
+        (h.model || "").toLowerCase().includes(q) ||
+        (h.size || "").toLowerCase().includes(q) ||
+        (h.stage || "").toLowerCase().includes(q) ||
+        h.actorName.toLowerCase().includes(q) ||
+        h.actorUsername.toLowerCase().includes(q) ||
+        (h.newNote || "").toLowerCase().includes(q) ||
+        (h.previousNote || "").toLowerCase().includes(q)
+      )
+    })
+  }, [globalHistories, historySearch, historyActionFilter])
+
+  // Helpers for EXTREME multi-size tags
+  const addExtremeSizesFromText = (rawText: string) => {
+    const tokens = rawText
+      .split(/[,;\n]+/)
+      .map((s) => s.trim().toUpperCase())
+      .filter((s) => s.length > 0)
+    if (tokens.length === 0) return
+    setExtremeSizes((prev) => Array.from(new Set([...prev, ...tokens])))
+    setExtremeSizeDraft("")
+  }
+
+  const removeExtremeSize = (sizeToRemove: string) => {
+    setExtremeSizes((prev) => prev.filter((s) => s !== sizeToRemove))
+  }
+
+  const resetCreateModal = () => {
+    setCreateModel("")
+    setCreateStage("MST")
+    setCreateSingleSize("")
+    setExtremeSizeDraft("")
+    setExtremeSizes([])
+    setCreateHandoverNow(false)
+    setCreateNote("")
+  }
+
+  const handleCreateSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+
+    let finalSizes: string[] = []
+    if (createStage === "MST" || createStage === "FSR") {
+      const s = createSingleSize.trim().toUpperCase()
+      if (!s) {
+        toast.error("Size wajib diisi.")
+        return
+      }
+      finalSizes = [s]
+    } else {
+      const pendingDraft = extremeSizeDraft
+        .split(/[,;\n]+/)
+        .map((s) => s.trim().toUpperCase())
+        .filter((s) => s.length > 0)
+      finalSizes = Array.from(new Set([...extremeSizes, ...pendingDraft]))
+      if (finalSizes.length === 0) {
+        toast.error("Tambahkan minimal 1 size untuk stage EXTREME.")
+        return
+      }
+    }
+
+    startTransition(async () => {
+      const res = await createLabTestAction({
+        model: createModel,
+        stage: createStage,
+        sizes: finalSizes,
+        handoverImmediately: createHandoverNow,
+        handoverNote: createNote,
+      })
+      if (res.success) {
+        toast.success("Berhasil", { description: res.message })
+        setIsCreateOpen(false)
+        resetCreateModal()
+        await loadData()
+      } else {
+        toast.error("Gagal Menambah Data", { description: res.message })
+      }
+    })
+  }
+
+  const openHandoverModal = (targets: LabTestRecord[]) => {
+    setHandoverTargets(targets)
+    setHandoverNote("")
+  }
+
+  const handleConfirmHandover = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (handoverTargets.length === 0) return
+
+    startTransition(async () => {
+      const res = await handoverToLabAction({
+        labTestIds: handoverTargets.map((t) => t.id),
+        handoverNote,
+      })
+      if (res.success) {
+        toast.success("Berhasil Diserahkan", { description: res.message })
+        setHandoverTargets([])
+        setHandoverNote("")
+        setSelectedIds([])
+        await loadData()
+      } else {
+        toast.error("Gagal Menyerahkan", { description: res.message })
+      }
+    })
+  }
+
+  const openResultModal = (item: LabTestRecord) => {
+    setResultTarget(item)
+    setResultChoice(item.resultStatus === "RETEST" ? "RETEST" : "PASS")
+    setResultNoteInput(item.resultNote || "")
+  }
+
+  const handleConfirmResult = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!resultTarget) return
+
+    startTransition(async () => {
+      const res = await updateLabTestResultAction({
+        labTestId: resultTarget.id,
+        result: resultChoice,
+        note: resultNoteInput,
+      })
+      if (res.success) {
+        toast.success("Hasil Lab Disimpan", { description: res.message })
+        setResultTarget(null)
+        setResultNoteInput("")
+        await loadData()
+      } else {
+        toast.error("Gagal Menyimpan Hasil", { description: res.message })
+      }
+    })
+  }
+
+  const openEditModal = (item: LabTestRecord) => {
+    setEditTarget(item)
+    setEditModel(item.model)
+    setEditStage((item.stage as LabStage) || "MST")
+    setEditSize(item.size)
+  }
+
+  const handleConfirmEdit = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!editTarget) return
+
+    startTransition(async () => {
+      const res = await updateLabTestMetadataAction({
+        labTestId: editTarget.id,
+        model: editModel,
+        stage: editStage,
+        size: editSize,
+      })
+      if (res.success) {
+        toast.success("Data Diperbarui", { description: res.message })
+        setEditTarget(null)
+        await loadData()
+      } else {
+        toast.error("Gagal Memperbarui", { description: res.message })
+      }
+    })
+  }
+
+  const handleConfirmDelete = () => {
+    if (!deleteTarget) return
+    startTransition(async () => {
+      const res = await deleteLabTestAction(deleteTarget.id)
+      if (res.success) {
+        toast.success("Terhapus", { description: res.message })
+        setDeleteTarget(null)
+        await loadData()
+      } else {
+        toast.error("Gagal Menghapus", { description: res.message })
+      }
+    })
+  }
+
+  const handleExportExcel = () => {
+    if (items.length === 0) {
+      toast.error("Belum ada data untuk diekspor.")
+      return
+    }
+
+    const trackingRows = items.map((item) => ({
+      Model: item.model,
+      Stage: item.stage,
+      Size: item.size,
+      Ronde: getRoundLabel(item.currentRound),
+      "Status Penyerahan":
+        item.handoverStatus === "SUBMITTED"
+          ? "Sudah Diserahkan ke Lab"
+          : item.resultStatus === "RETEST"
+            ? "Perlu Serah Retest"
+            : "Belum Diserahkan",
+      "Diserahkan Oleh": item.submittedByName || "-",
+      "Waktu Penyerahan (WIB)": formatWibDateTime(item.submittedAt),
+      "Catatan Penyerahan": item.handoverNote || "-",
+      "Hasil Lab": getStatusDisplay(item.resultStatus),
+      "Catatan Hasil Lab (Note)": item.resultNote || "-",
+      "Diperiksa Oleh (Lab)": item.resultByName || "-",
+      "Waktu Hasil Lab (WIB)": formatWibDateTime(item.resultAt),
+      "Pernah Direvisi": item.hasRevisedResult ? "Ya" : "Tidak",
+    }))
+
+    const historyRows = globalHistories.map((h) => ({
+      "Waktu Server (WIB)": formatWibDateTime(h.createdAt),
+      Model: h.model || "-",
+      Stage: h.stage || "-",
+      Size: h.size || "-",
+      Ronde: getRoundLabel(h.round),
+      Aksi: ACTION_CONFIG[h.action]?.label || h.action,
+      "Status Sebelum": getStatusDisplay(h.previousStatus),
+      "Status Sesudah": getStatusDisplay(h.newStatus),
+      "Note Sebelum": h.previousNote || "-",
+      "Note Sesudah": h.newNote || "-",
+      "Nama Pelaku": h.actorName,
+      Username: h.actorUsername,
+      Role: h.actorRole,
+    }))
+
+    const wb = XLSX.utils.book_new()
+    const wsTracking = XLSX.utils.json_to_sheet(trackingRows)
+    const wsHistory = XLSX.utils.json_to_sheet(historyRows)
+    XLSX.utils.book_append_sheet(wb, wsTracking, "Tracking Lab Test")
+    XLSX.utils.book_append_sheet(wb, wsHistory, "Audit History Log")
+    const dateStamp = new Date().toISOString().split("T")[0]
+    XLSX.writeFile(wb, `Lab_Test_Tracking_${dateStamp}.xlsx`)
+    toast.success("File Excel berhasil diunduh.")
+  }
+
+  if (loading) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[55vh] gap-3">
+        <Loader2 className="w-8 h-8 animate-spin text-primary" />
+        <p className="text-sm text-muted-foreground">Memuat data tracking Lab Test...</p>
+      </div>
+    )
+  }
+
+  if (errorMessage) {
+    return (
+      <div className="p-6 max-w-xl mx-auto mt-10">
+        <Card className="border-red-200 bg-red-50/50">
+          <CardContent className="pt-6 text-center space-y-3">
+            <ShieldAlert className="w-10 h-10 text-red-500 mx-auto" />
+            <h2 className="text-lg font-semibold text-red-900">Akses / Muat Data Gagal</h2>
+            <p className="text-sm text-red-700">{errorMessage}</p>
+            <Button variant="outline" onClick={() => loadData(true)}>
+              Coba Lagi
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    )
+  }
+
+  const canManage = Boolean(capabilities?.canManage)
+  const canUpdateResult = Boolean(capabilities?.canUpdateResult)
+  const isSuperAdmin = Boolean(capabilities?.isSuperAdmin)
+
+  return (
+    <div className="flex flex-col space-y-6 p-4 md:p-6">
+      {/* Page Header */}
+      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl md:text-3xl font-bold tracking-tight flex items-center gap-2.5">
+              <FlaskConical className="w-7 h-7 md:w-8 md:h-8 text-indigo-600" />
+              Lab Test Tracking
+            </h1>
+            {isSuperAdmin ? (
+              <Badge className="bg-indigo-600 text-white">Super Admin</Badge>
+            ) : canUpdateResult && !canManage ? (
+              <Badge className="bg-emerald-600 text-white gap-1">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                Mode Akun Lab (Khusus Pass / Retest + Note)
+              </Badge>
+            ) : canManage && !canUpdateResult ? (
+              <Badge className="bg-blue-600 text-white">
+                Mode Team Bottom (Input & Penyerahan)
+              </Badge>
+            ) : canManage && canUpdateResult ? (
+              <Badge className="bg-slate-700 text-white">Akses Penuh</Badge>
+            ) : (
+              <Badge variant="outline">Read-Only (Lihat Saja)</Badge>
+            )}
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Pelacakan penyerahan outsole oleh Team Bottom ke Lab (MST &amp; FSR: 1 size, EXTREME: multi-size) beserta hasil tes dan jejak audit permanen.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleExportExcel}
+            className="gap-1.5"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+            Export Excel
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => loadData(false)}
+            disabled={isPending}
+            className="gap-1.5"
+          >
+            <RefreshCw className={`w-4 h-4 ${isPending ? "animate-spin" : ""}`} />
+            Refresh
+          </Button>
+          {canManage && (
+            <Button
+              size="sm"
+              onClick={() => {
+                resetCreateModal()
+                setIsCreateOpen(true)
+              }}
+              className="gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white"
+            >
+              <Plus className="w-4 h-4" />
+              Tambah Lab Test
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* KPI Summary Cards */}
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+        <Card
+          onClick={() => {
+            setActiveTab("tracking")
+            setStatusFilter("ALL")
+          }}
+          className={`cursor-pointer transition-all hover:shadow-md ${
+            statusFilter === "ALL" ? "ring-2 ring-slate-400" : ""
+          }`}
+        >
+          <CardContent className="p-4">
+            <p className="text-xs font-medium text-muted-foreground">Total Tracking</p>
+            <p className="text-2xl font-bold mt-1">{kpi.total}</p>
+          </CardContent>
+        </Card>
+
+        <Card
+          onClick={() => {
+            setActiveTab("tracking")
+            setStatusFilter("PENDING")
+          }}
+          className={`cursor-pointer transition-all hover:shadow-md border-amber-200 bg-amber-50/40 ${
+            statusFilter === "PENDING" ? "ring-2 ring-amber-500" : ""
+          }`}
+        >
+          <CardContent className="p-4">
+            <p className="text-xs font-medium text-amber-700">Belum Diserahkan</p>
+            <p className="text-2xl font-bold text-amber-800 mt-1">{kpi.pendingHandover}</p>
+          </CardContent>
+        </Card>
+
+        <Card
+          onClick={() => {
+            setActiveTab("tracking")
+            setStatusFilter("ON_TEST")
+          }}
+          className={`cursor-pointer transition-all hover:shadow-md border-blue-200 bg-blue-50/40 ${
+            statusFilter === "ON_TEST" ? "ring-2 ring-blue-500" : ""
+          }`}
+        >
+          <CardContent className="p-4">
+            <p className="text-xs font-medium text-blue-700">On Test (Di Lab)</p>
+            <p className="text-2xl font-bold text-blue-800 mt-1">{kpi.onTest}</p>
+          </CardContent>
+        </Card>
+
+        <Card
+          onClick={() => {
+            setActiveTab("tracking")
+            setStatusFilter("RETEST")
+          }}
+          className={`cursor-pointer transition-all hover:shadow-md border-rose-200 bg-rose-50/40 ${
+            statusFilter === "RETEST" ? "ring-2 ring-rose-500" : ""
+          }`}
+        >
+          <CardContent className="p-4">
+            <p className="text-xs font-medium text-rose-700">Perlu Retest</p>
+            <p className="text-2xl font-bold text-rose-800 mt-1">{kpi.retest}</p>
+          </CardContent>
+        </Card>
+
+        <Card
+          onClick={() => {
+            setActiveTab("tracking")
+            setStatusFilter("PASS")
+          }}
+          className={`cursor-pointer transition-all hover:shadow-md border-emerald-200 bg-emerald-50/40 col-span-2 md:col-span-1 ${
+            statusFilter === "PASS" ? "ring-2 ring-emerald-500" : ""
+          }`}
+        >
+          <CardContent className="p-4">
+            <p className="text-xs font-medium text-emerald-700">Hasil PASS</p>
+            <p className="text-2xl font-bold text-emerald-800 mt-1">{kpi.pass}</p>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Tabs: Tracking vs Global Immutable Audit History */}
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full space-y-4">
+        <TabsList className="grid w-full max-w-md grid-cols-2">
+          <TabsTrigger value="tracking" className="gap-1.5">
+            <FlaskConical className="w-4 h-4" />
+            Tracking Lab Test ({items.length})
+          </TabsTrigger>
+          <TabsTrigger value="history" className="gap-1.5">
+            <History className="w-4 h-4" />
+            Audit History Global ({globalHistories.length})
+          </TabsTrigger>
+        </TabsList>
+
+        {/* TAB 1: TRACKING TABLE */}
+        <TabsContent value="tracking" className="space-y-4 mt-0">
+          {/* Toolbar Filters */}
+          <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between bg-white dark:bg-gray-800 p-3.5 rounded-lg border shadow-2xs">
+            <div className="flex flex-col sm:flex-row gap-2.5 flex-1">
+              <div className="relative flex-1 max-w-sm">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                <Input
+                  placeholder="Cari model, size, catatan, atau nama..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="pl-9 h-9"
+                />
+              </div>
+
+              <Select
+                value={stageFilter}
+                onValueChange={(val) => {
+                  if (val) setStageFilter(val)
+                }}
+              >
+                <SelectTrigger className="h-9 w-full sm:w-[150px]">
+                  <SelectValue placeholder="Stage" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL">Semua Stage</SelectItem>
+                  <SelectItem value="MST">MST (1 Size)</SelectItem>
+                  <SelectItem value="EXTREME">EXTREME (Multi)</SelectItem>
+                  <SelectItem value="FSR">FSR (1 Size)</SelectItem>
+                </SelectContent>
+              </Select>
+
+              <Select
+                value={statusFilter}
+                onValueChange={(val) => {
+                  if (val) setStatusFilter(val)
+                }}
+              >
+                <SelectTrigger className="h-9 w-full sm:w-[190px]">
+                  <SelectValue placeholder="Filter Status" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL">Semua Status</SelectItem>
+                  <SelectItem value="PENDING">Belum Diserahkan</SelectItem>
+                  <SelectItem value="ON_TEST">On Test (Di Lab)</SelectItem>
+                  <SelectItem value="RETEST">Perlu Retest</SelectItem>
+                  <SelectItem value="PASS">PASS</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            {canManage && selectedIds.length > 0 && (
+              <Button
+                size="sm"
+                onClick={() =>
+                  openHandoverModal(items.filter((i) => selectedIds.includes(i.id)))
+                }
+                className="gap-1.5 bg-blue-600 hover:bg-blue-700 text-white shrink-0"
+              >
+                <Send className="w-4 h-4" />
+                Serahkan Terpilih ke Lab ({selectedIds.length})
+              </Button>
+            )}
+          </div>
+
+          {/* Tracking Table */}
+          <div className="rounded-lg border bg-white dark:bg-gray-800 shadow-sm overflow-x-auto">
+            <Table>
+              <TableHeader className="bg-slate-50 dark:bg-gray-900/50">
+                <TableRow>
+                  {canManage && (
+                    <TableHead className="w-[40px] text-center">
+                      <Checkbox
+                        checked={allEligibleSelected}
+                        disabled={eligibleFilteredIds.length === 0}
+                        onCheckedChange={(checked) => {
+                          if (checked) {
+                            setSelectedIds(eligibleFilteredIds)
+                          } else {
+                            setSelectedIds([])
+                          }
+                        }}
+                        aria-label="Pilih semua yang siap diserahkan"
+                      />
+                    </TableHead>
+                  )}
+                  <TableHead>Model</TableHead>
+                  <TableHead>Stage</TableHead>
+                  <TableHead>Size</TableHead>
+                  <TableHead>Ronde</TableHead>
+                  <TableHead>Status Team Bottom</TableHead>
+                  <TableHead>Hasil Lab &amp; Note</TableHead>
+                  <TableHead className="text-right">Aksi</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filteredItems.length === 0 ? (
+                  <TableRow>
+                    <TableCell
+                      colSpan={canManage ? 8 : 7}
+                      className="h-32 text-center text-muted-foreground"
+                    >
+                      Belum ada data Lab Test yang cocok dengan filter.
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  filteredItems.map((item) => {
+                    const isEligibleForHandover =
+                      item.handoverStatus === "PENDING" || item.resultStatus === "RETEST"
+                    const isChecked = selectedIds.includes(item.id)
+
+                    return (
+                      <TableRow key={item.id} className="hover:bg-slate-50/70">
+                        {canManage && (
+                          <TableCell className="text-center">
+                            {isEligibleForHandover ? (
+                              <Checkbox
+                                checked={isChecked}
+                                onCheckedChange={(checked) => {
+                                  if (checked) {
+                                    setSelectedIds((prev) => [...prev, item.id])
+                                  } else {
+                                    setSelectedIds((prev) =>
+                                      prev.filter((id) => id !== item.id)
+                                    )
+                                  }
+                                }}
+                                aria-label={`Pilih ${item.model} ${item.size}`}
+                              />
+                            ) : (
+                              <span className="text-slate-300">-</span>
+                            )}
+                          </TableCell>
+                        )}
+
+                        <TableCell className="font-semibold text-slate-900 dark:text-slate-100 uppercase whitespace-nowrap">
+                          {item.model}
+                        </TableCell>
+
+                        <TableCell>
+                          <Badge
+                            variant="outline"
+                            className={`font-semibold ${STAGE_BADGE_MAP[item.stage] || ""}`}
+                          >
+                            {item.stage}
+                          </Badge>
+                        </TableCell>
+
+                        <TableCell>
+                          <Badge variant="secondary" className="font-mono font-bold">
+                            {item.size}
+                          </Badge>
+                        </TableCell>
+
+                        <TableCell className="whitespace-nowrap">
+                          <Badge variant="outline" className="font-mono text-xs">
+                            {getRoundLabel(item.currentRound)}
+                          </Badge>
+                        </TableCell>
+
+                        <TableCell className="min-w-[200px]">
+                          {item.handoverStatus === "SUBMITTED" ? (
+                            <div className="space-y-1">
+                              <Badge
+                                variant="outline"
+                                className="bg-blue-50 text-blue-700 border-blue-200 gap-1"
+                              >
+                                <PackageCheck className="w-3 h-3" />
+                                Sudah Diserahkan
+                              </Badge>
+                              <div className="text-[11px] text-muted-foreground leading-snug">
+                                <div>Oleh: {item.submittedByName || "-"}</div>
+                                <div>{formatWibDateTime(item.submittedAt)}</div>
+                                {item.handoverNote && (
+                                  <div className="italic text-slate-600 mt-0.5">
+                                    &ldquo;{item.handoverNote}&rdquo;
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          ) : item.resultStatus === "RETEST" ? (
+                            <div className="space-y-1">
+                              <Badge
+                                variant="outline"
+                                className="bg-orange-50 text-orange-700 border-orange-200 gap-1"
+                              >
+                                <Clock className="w-3 h-3" />
+                                Perlu Serah Retest
+                              </Badge>
+                              <div className="text-[11px] text-muted-foreground">
+                                Menunggu sampel ulang dari Team Bottom
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="space-y-1">
+                              <Badge
+                                variant="outline"
+                                className="bg-amber-50 text-amber-700 border-amber-200 gap-1"
+                              >
+                                <Clock className="w-3 h-3" />
+                                Belum Diserahkan
+                              </Badge>
+                              <div className="text-[11px] text-muted-foreground">
+                                Dibuat: {formatWibDateTime(item.createdAt)}
+                              </div>
+                            </div>
+                          )}
+                        </TableCell>
+
+                        <TableCell className="min-w-[230px]">
+                          {item.resultStatus === "PASS" ? (
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Badge className="bg-emerald-600 text-white gap-1">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  PASS
+                                </Badge>
+                                {item.hasRevisedResult && (
+                                  <Badge
+                                    variant="outline"
+                                    className="bg-amber-50 text-amber-800 border-amber-300 text-[10px] gap-1"
+                                  >
+                                    <AlertTriangle className="w-3 h-3" />
+                                    Pernah Direvisi
+                                  </Badge>
+                                )}
+                              </div>
+                              {item.resultNote && (
+                                <p className="text-xs text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-gray-900/60 p-1.5 rounded border">
+                                  Note: {item.resultNote}
+                                </p>
+                              )}
+                              <div className="text-[11px] text-muted-foreground">
+                                Lab: {item.resultByName || "-"} • {formatWibDateTime(item.resultAt)}
+                              </div>
+                            </div>
+                          ) : item.resultStatus === "RETEST" ? (
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Badge className="bg-rose-600 text-white gap-1">
+                                  <RotateCcw className="w-3 h-3" />
+                                  RETEST
+                                </Badge>
+                                {item.hasRevisedResult && (
+                                  <Badge
+                                    variant="outline"
+                                    className="bg-amber-50 text-amber-800 border-amber-300 text-[10px] gap-1"
+                                  >
+                                    <AlertTriangle className="w-3 h-3" />
+                                    Pernah Direvisi
+                                  </Badge>
+                                )}
+                              </div>
+                              {item.resultNote && (
+                                <p className="text-xs text-rose-800 bg-rose-50/70 p-1.5 rounded border border-rose-200">
+                                  Note: {item.resultNote}
+                                </p>
+                              )}
+                              <div className="text-[11px] text-muted-foreground">
+                                Lab: {item.resultByName || "-"} • {formatWibDateTime(item.resultAt)}
+                              </div>
+                            </div>
+                          ) : item.resultStatus === "ON_TEST" ? (
+                            <Badge
+                              variant="outline"
+                              className="bg-indigo-50 text-indigo-700 border-indigo-200 gap-1"
+                            >
+                              <FlaskConical className="w-3 h-3" />
+                              Menunggu Hasil Lab
+                            </Badge>
+                          ) : (
+                            <span className="text-xs text-slate-400">Menunggu penyerahan</span>
+                          )}
+                        </TableCell>
+
+                        <TableCell className="text-right whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-1.5">
+                            {/* Team Bottom Handover / Retest Handover Button */}
+                            {canManage && isEligibleForHandover && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => openHandoverModal([item])}
+                                className="h-8 gap-1 text-xs border-blue-300 text-blue-700 hover:bg-blue-50"
+                              >
+                                <Send className="w-3.5 h-3.5" />
+                                {item.resultStatus === "RETEST"
+                                  ? "Serahkan Retest"
+                                  : "Serahkan ke Lab"}
+                              </Button>
+                            )}
+
+                            {/* Lab QC Pass / Retest / Revise Button */}
+                            {canUpdateResult && item.handoverStatus === "SUBMITTED" && (
+                              <Button
+                                size="sm"
+                                onClick={() => openResultModal(item)}
+                                className={`h-8 gap-1 text-xs text-white ${
+                                  item.resultStatus === "PASS" || item.resultStatus === "RETEST"
+                                    ? "bg-amber-600 hover:bg-amber-700"
+                                    : "bg-emerald-600 hover:bg-emerald-700"
+                                }`}
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                {item.resultStatus === "PASS" || item.resultStatus === "RETEST"
+                                  ? "Revisi Hasil"
+                                  : "Input Hasil"}
+                              </Button>
+                            )}
+
+                            {/* Item History Button (All Viewers) */}
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setHistoryTarget(item)}
+                              className="h-8 gap-1 text-xs"
+                              title="Lihat Timeline History Perubahan"
+                            >
+                              <History className="w-3.5 h-3.5" />
+                              History ({item.histories.length})
+                            </Button>
+
+                            {/* Edit Metadata (Team Bottom / Admin) */}
+                            {canManage && (
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                onClick={() => openEditModal(item)}
+                                className="h-8 w-8 text-slate-500 hover:text-slate-900"
+                                title="Edit Model / Stage / Size"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </Button>
+                            )}
+
+                            {/* Delete (SUPER_ADMIN Only) */}
+                            {isSuperAdmin && (
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                onClick={() => setDeleteTarget(item)}
+                                className="h-8 w-8 text-red-500 hover:text-red-700 hover:bg-red-50"
+                                title="Hapus Item (Super Admin)"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </Button>
+                            )}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })
+                )}
+              </TableBody>
+            </Table>
+          </div>
+        </TabsContent>
+
+        {/* TAB 2: GLOBAL IMMUTABLE AUDIT HISTORY */}
+        <TabsContent value="history" className="space-y-4 mt-0">
+          {/* Anti-Tampering Security Banner */}
+          <div className="flex items-start gap-3 p-3.5 rounded-lg border border-indigo-200 bg-indigo-50/60 dark:bg-indigo-950/30 dark:border-indigo-900 text-xs sm:text-sm text-indigo-950 dark:text-indigo-200">
+            <Lock className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="font-semibold">
+                Jejak Audit Permanen (Anti-Manipulasi Data)
+              </p>
+              <p className="text-xs text-indigo-800 dark:text-indigo-300 leading-relaxed">
+                Setiap penambahan, penyerahan sampel, input hasil (PASS / RETEST), maupun revisi status &amp; catatan direkam otomatis menggunakan jam server (WIB) dan identitas akun yang login. Log history bersifat <em>append-only</em> sehingga tidak bisa diubah atau dihapus oleh akun operasional maupun akun Lab.
+              </p>
+            </div>
+          </div>
+
+          {/* History Filter Bar */}
+          <div className="flex flex-col sm:flex-row gap-2.5 bg-white dark:bg-gray-800 p-3.5 rounded-lg border shadow-2xs">
+            <div className="relative flex-1 max-w-md">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+              <Input
+                placeholder="Cari model, size, pelaku, atau isi catatan..."
+                value={historySearch}
+                onChange={(e) => setHistorySearch(e.target.value)}
+                className="pl-9 h-9"
+              />
+            </div>
+
+            <Select
+              value={historyActionFilter}
+              onValueChange={(val) => {
+                if (val) setHistoryActionFilter(val)
+              }}
+            >
+              <SelectTrigger className="h-9 w-full sm:w-[220px]">
+                <SelectValue placeholder="Filter Jenis Aksi" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">Semua Aktivitas</SelectItem>
+                <SelectItem value="CREATED">Dibuat</SelectItem>
+                <SelectItem value="HANDED_OVER">Diserahkan ke Lab</SelectItem>
+                <SelectItem value="RESULT_PASS">Hasil PASS</SelectItem>
+                <SelectItem value="RESULT_RETEST">Hasil RETEST</SelectItem>
+                <SelectItem value="RESULT_REVISED">Revisi Hasil / Note</SelectItem>
+                <SelectItem value="INFO_UPDATED">Edit Data Item</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* History Table */}
+          <div className="rounded-lg border bg-white dark:bg-gray-800 shadow-sm overflow-x-auto">
+            <Table>
+              <TableHeader className="bg-slate-50 dark:bg-gray-900/50">
+                <TableRow>
+                  <TableHead>Waktu Server (WIB)</TableHead>
+                  <TableHead>Model / Stage / Size</TableHead>
+                  <TableHead>Ronde</TableHead>
+                  <TableHead>Aksi</TableHead>
+                  <TableHead>Perubahan Status</TableHead>
+                  <TableHead>Perubahan Catatan (Note)</TableHead>
+                  <TableHead>Pelaku</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filteredHistories.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">
+                      Belum ada catatan audit log yang sesuai.
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  filteredHistories.map((h) => {
+                    const actionCfg = ACTION_CONFIG[h.action] || {
+                      label: h.action,
+                      badgeClass: "bg-slate-100 text-slate-700",
+                    }
+                    const noteChanged =
+                      h.previousNote && h.previousNote !== h.newNote
+
+                    return (
+                      <TableRow
+                        key={h.id}
+                        className={
+                          h.action === "RESULT_REVISED"
+                            ? "bg-amber-50/40 hover:bg-amber-50/70"
+                            : "hover:bg-slate-50/60"
+                        }
+                      >
+                        <TableCell className="text-xs font-mono whitespace-nowrap text-slate-600">
+                          {formatWibDateTime(h.createdAt)}
+                        </TableCell>
+
+                        <TableCell className="whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-semibold text-sm uppercase">
+                              {h.model || "-"}
+                            </span>
+                            {h.stage && (
+                              <Badge
+                                variant="outline"
+                                className={`text-[10px] ${STAGE_BADGE_MAP[h.stage] || ""}`}
+                              >
+                                {h.stage}
+                              </Badge>
+                            )}
+                            {h.size && (
+                              <Badge variant="secondary" className="text-[10px] font-mono">
+                                {h.size}
+                              </Badge>
+                            )}
+                          </div>
+                        </TableCell>
+
+                        <TableCell className="whitespace-nowrap">
+                          <Badge variant="outline" className="font-mono text-[11px]">
+                            {getRoundLabel(h.round)}
+                          </Badge>
+                        </TableCell>
+
+                        <TableCell className="whitespace-nowrap">
+                          <Badge variant="outline" className={`gap-1 ${actionCfg.badgeClass}`}>
+                            {h.action === "RESULT_REVISED" && (
+                              <ShieldAlert className="w-3 h-3" />
+                            )}
+                            {actionCfg.label}
+                          </Badge>
+                        </TableCell>
+
+                        <TableCell className="text-xs whitespace-nowrap">
+                          {h.previousStatus ? (
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="text-slate-500">
+                                {getStatusDisplay(h.previousStatus)}
+                              </span>
+                              <ArrowRight className="w-3 h-3 text-slate-400" />
+                              <span className="font-semibold text-slate-900">
+                                {getStatusDisplay(h.newStatus)}
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="font-semibold text-slate-900">
+                              {getStatusDisplay(h.newStatus)}
+                            </span>
+                          )}
+                        </TableCell>
+
+                        <TableCell className="text-xs max-w-[280px]">
+                          {noteChanged ? (
+                            <div className="space-y-1">
+                              <div className="line-through text-slate-400">
+                                Lama: {h.previousNote}
+                              </div>
+                              <div className="font-medium text-amber-900 bg-amber-100/70 px-1.5 py-0.5 rounded">
+                                Baru: {h.newNote || "-"}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-slate-700">{h.newNote || "-"}</span>
+                          )}
+                        </TableCell>
+
+                        <TableCell className="whitespace-nowrap">
+                          <div className="text-xs">
+                            <div className="font-semibold text-slate-900">{h.actorName}</div>
+                            <div className="text-muted-foreground font-mono text-[11px]">
+                              @{h.actorUsername} ({h.actorRole})
+                            </div>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })
+                )}
+              </TableBody>
+            </Table>
+          </div>
+        </TabsContent>
+      </Tabs>
+
+      {/* DIALOG 1: CREATE LAB TEST */}
+      <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <FlaskConical className="w-5 h-5 text-indigo-600" />
+              Tambah Data Lab Test Baru
+            </DialogTitle>
+            <DialogDescription>
+              Input Model, Stage, dan Size. Stage MST &amp; FSR dibatasi 1 size; stage EXTREME bisa beberapa size sekaligus.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleCreateSubmit} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="lab-model">Model Sepatu</Label>
+              <Input
+                id="lab-model"
+                list="lab-model-suggestions"
+                placeholder="Contoh: G 603V1, M410, LITE RACER..."
+                value={createModel}
+                onChange={(e) => setCreateModel(e.target.value.toUpperCase())}
+                className="uppercase"
+                required
+              />
+              <datalist id="lab-model-suggestions">
+                {modelSuggestions.map((m) => (
+                  <option key={m} value={m} />
+                ))}
+              </datalist>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Stage</Label>
+              <Select
+                value={createStage}
+                onValueChange={(val) => {
+                  if (val && STAGES.includes(val as LabStage)) {
+                    setCreateStage(val as LabStage)
+                  }
+                }}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="MST">MST (Wajib 1 Size)</SelectItem>
+                  <SelectItem value="EXTREME">EXTREME (Bisa Multi Size)</SelectItem>
+                  <SelectItem value="FSR">FSR (Wajib 1 Size)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* Dynamic Size Input according to Stage Rule */}
+            {createStage === "MST" || createStage === "FSR" ? (
+              <div className="space-y-1.5">
+                <Label htmlFor="lab-single-size">Size (Khusus 1 Size)</Label>
+                <Input
+                  id="lab-single-size"
+                  placeholder="Contoh: 8 atau 9T"
+                  value={createSingleSize}
+                  onChange={(e) => setCreateSingleSize(e.target.value.toUpperCase())}
+                  className="uppercase font-mono"
+                  required
+                />
+                <p className="text-[11px] text-sky-700 bg-sky-50 border border-sky-200 rounded px-2.5 py-1.5">
+                  Aturan Stage <strong>{createStage}</strong>: hanya diperbolehkan menyerahkan{" "}
+                  <strong>1 size</strong> per model.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <Label htmlFor="lab-multi-size">Size (Stage EXTREME — Bisa Multi Size)</Label>
+                <div className="flex gap-2">
+                  <Input
+                    id="lab-multi-size"
+                    placeholder="Ketik size lalu Enter / koma, misal: 5, 8, 11"
+                    value={extremeSizeDraft}
+                    onChange={(e) => setExtremeSizeDraft(e.target.value.toUpperCase())}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === ",") {
+                        e.preventDefault()
+                        addExtremeSizesFromText(extremeSizeDraft)
+                      }
+                    }}
+                    className="uppercase font-mono"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => addExtremeSizesFromText(extremeSizeDraft)}
+                  >
+                    + Tambah
+                  </Button>
+                </div>
+
+                {extremeSizes.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 p-2.5 rounded-md border bg-slate-50">
+                    {extremeSizes.map((sz) => (
+                      <Badge
+                        key={sz}
+                        variant="secondary"
+                        className="font-mono gap-1 pr-1 py-1 text-xs"
+                      >
+                        {sz}
+                        <button
+                          type="button"
+                          onClick={() => removeExtremeSize(sz)}
+                          className="rounded-full hover:bg-slate-300 p-0.5"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+
+                <p className="text-[11px] text-purple-700 bg-purple-50 border border-purple-200 rounded px-2.5 py-1.5">
+                  Aturan Stage <strong>EXTREME</strong>: dapat menambahkan beberapa size sekaligus; setiap size dilacak status &amp; hasil tesnya secara terpisah.
+                </p>
+              </div>
+            )}
+
+            <div className="flex items-start space-x-2.5 p-3 rounded-md border bg-slate-50/70">
+              <Checkbox
+                id="handover-now"
+                checked={createHandoverNow}
+                onCheckedChange={(checked) => setCreateHandoverNow(Boolean(checked))}
+                className="mt-0.5"
+              />
+              <label htmlFor="handover-now" className="text-xs leading-relaxed cursor-pointer">
+                <span className="font-semibold text-slate-900 block">
+                  Langsung tandai &ldquo;Sudah Diserahkan ke Lab&rdquo; sekarang
+                </span>
+                <span className="text-muted-foreground">
+                  Centang jika Team Bottom sudah langsung memberikan sampel outsole ke tim Lab saat ini.
+                </span>
+              </label>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="create-note">Catatan Awal / Penyerahan (Opsional)</Label>
+              <Textarea
+                id="create-note"
+                placeholder="Contoh: Diserahkan 2 pasang ke tim Lab QC..."
+                value={createNote}
+                onChange={(e) => setCreateNote(e.target.value)}
+                rows={2}
+              />
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setIsCreateOpen(false)}
+                disabled={isPending}
+              >
+                Batal
+              </Button>
+              <Button
+                type="submit"
+                disabled={isPending}
+                className="bg-indigo-600 hover:bg-indigo-700 text-white"
+              >
+                {isPending && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}
+                Simpan Lab Test
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* DIALOG 2: HANDOVER TO LAB (SINGLE OR BULK) */}
+      <Dialog
+        open={handoverTargets.length > 0}
+        onOpenChange={(open) => {
+          if (!open) setHandoverTargets([])
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Send className="w-5 h-5 text-blue-600" />
+              Konfirmasi Penyerahan Outsole ke Lab
+            </DialogTitle>
+            <DialogDescription>
+              Waktu penyerahan dan akun pengirim akan dicatat permanen dari jam server.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleConfirmHandover} className="space-y-4">
+            <div className="max-h-44 overflow-y-auto rounded-md border bg-slate-50 p-2.5 space-y-1.5">
+              {handoverTargets.map((item) => {
+                const nextRound =
+                  item.resultStatus === "RETEST" ? item.currentRound + 1 : item.currentRound
+                return (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between text-xs bg-white p-2 rounded border"
+                  >
+                    <div className="font-medium">
+                      {item.model}{" "}
+                      <span className="text-muted-foreground">
+                        ({item.stage} • Size {item.size})
+                      </span>
+                    </div>
+                    <Badge variant="outline" className="font-mono text-[10px]">
+                      {getRoundLabel(nextRound)}
+                    </Badge>
+                  </div>
+                )
+              })}
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="handover-note">Catatan Penyerahan (Opsional)</Label>
+              <Textarea
+                id="handover-note"
+                placeholder="Misal: Diserahkan ke ruang Lab Lt. 2..."
+                value={handoverNote}
+                onChange={(e) => setHandoverNote(e.target.value)}
+                rows={3}
+              />
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setHandoverTargets([])}
+                disabled={isPending}
+              >
+                Batal
+              </Button>
+              <Button
+                type="submit"
+                disabled={isPending}
+                className="bg-blue-600 hover:bg-blue-700 text-white"
+              >
+                {isPending && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}
+                Konfirmasi Sudah Diserahkan
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* DIALOG 3: UPDATE / REVISE LAB RESULT (PASS OR RETEST + NOTE) */}
+      <Dialog
+        open={Boolean(resultTarget)}
+        onOpenChange={(open) => {
+          if (!open) setResultTarget(null)
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-emerald-600" />
+              {resultTarget &&
+              (resultTarget.resultStatus === "PASS" || resultTarget.resultStatus === "RETEST")
+                ? "Revisi Hasil Lab Test"
+                : "Input Hasil Lab Test"}
+            </DialogTitle>
+            <DialogDescription>
+              Pilih hasil <strong>PASS</strong> atau <strong>RETEST</strong> dan sertakan catatan agar terdata di audit log.
+            </DialogDescription>
+          </DialogHeader>
+
+          {resultTarget && (
+            <form onSubmit={handleConfirmResult} className="space-y-4">
+              <div className="p-3 rounded-md border bg-slate-50 text-xs space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-sm">{resultTarget.model}</span>
+                  <Badge variant="outline" className="font-mono">
+                    {getRoundLabel(resultTarget.currentRound)}
+                  </Badge>
+                </div>
+                <div className="text-muted-foreground">
+                  Stage: <strong>{resultTarget.stage}</strong> • Size:{" "}
+                  <strong>{resultTarget.size}</strong>
+                </div>
+                <div className="text-muted-foreground">
+                  Diserahkan oleh: {resultTarget.submittedByName || "-"} (
+                  {formatWibDateTime(resultTarget.submittedAt)})
+                </div>
+              </div>
+
+              {(resultTarget.resultStatus === "PASS" ||
+                resultTarget.resultStatus === "RETEST") && (
+                <div className="p-2.5 rounded-md border border-amber-300 bg-amber-50 text-amber-900 text-xs flex items-start gap-2">
+                  <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>Peringatan Audit:</strong> Data ini sudah pernah dinilai{" "}
+                    <strong>{resultTarget.resultStatus}</strong>. Mengubah hasil atau note akan menambah baris{" "}
+                    <strong>REVISI HASIL</strong> permanen yang memperlihatkan data lama vs baru.
+                  </span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setResultChoice("PASS")}
+                  className={`p-3 rounded-lg border-2 text-left transition-all flex items-center gap-2 ${
+                    resultChoice === "PASS"
+                      ? "border-emerald-600 bg-emerald-50 text-emerald-900"
+                      : "border-slate-200 hover:border-slate-300"
+                  }`}
+                >
+                  <CheckCircle2
+                    className={`w-5 h-5 ${
+                      resultChoice === "PASS" ? "text-emerald-600" : "text-slate-400"
+                    }`}
+                  />
+                  <div>
+                    <div className="font-bold text-sm">PASS</div>
+                    <div className="text-[11px] text-muted-foreground">Lolos uji lab</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setResultChoice("RETEST")}
+                  className={`p-3 rounded-lg border-2 text-left transition-all flex items-center gap-2 ${
+                    resultChoice === "RETEST"
+                      ? "border-rose-600 bg-rose-50 text-rose-900"
+                      : "border-slate-200 hover:border-slate-300"
+                  }`}
+                >
+                  <RotateCcw
+                    className={`w-5 h-5 ${
+                      resultChoice === "RETEST" ? "text-rose-600" : "text-slate-400"
+                    }`}
+                  />
+                  <div>
+                    <div className="font-bold text-sm">RETEST</div>
+                    <div className="text-[11px] text-muted-foreground">Perlu tes ulang</div>
+                  </div>
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="lab-result-note">
+                  Catatan / Note Lab{" "}
+                  {(resultChoice === "RETEST" ||
+                    resultTarget.resultStatus === "PASS" ||
+                    resultTarget.resultStatus === "RETEST") && (
+                    <span className="text-rose-600">* (Wajib diisi)</span>
+                  )}
+                </Label>
+                <Textarea
+                  id="lab-result-note"
+                  placeholder={
+                    resultChoice === "RETEST"
+                      ? "Tuliskan detail alasan retest, misal: Bonding peel strength di area toe di bawah standar..."
+                      : "Catatan hasil lab (opsional untuk PASS baru, wajib jika revisi)..."
+                  }
+                  value={resultNoteInput}
+                  onChange={(e) => setResultNoteInput(e.target.value)}
+                  rows={3}
+                  required={
+                    resultChoice === "RETEST" ||
+                    resultTarget.resultStatus === "PASS" ||
+                    resultTarget.resultStatus === "RETEST"
+                  }
+                />
+              </div>
+
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setResultTarget(null)}
+                  disabled={isPending}
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={isPending}
+                  className={
+                    resultChoice === "PASS"
+                      ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                      : "bg-rose-600 hover:bg-rose-700 text-white"
+                  }
+                >
+                  {isPending && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}
+                  Simpan Hasil ({resultChoice})
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* DIALOG 4: ITEM TIMELINE HISTORY MODAL */}
+      <Dialog
+        open={Boolean(historyTarget)}
+        onOpenChange={(open) => {
+          if (!open) setHistoryTarget(null)
+        }}
+      >
+        <DialogContent className="sm:max-w-xl max-h-[85vh] flex flex-col">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <History className="w-5 h-5 text-indigo-600" />
+              Timeline Audit History
+            </DialogTitle>
+            {historyTarget && (
+              <DialogDescription>
+                Riwayat permanen untuk <strong>{historyTarget.model}</strong> • Stage{" "}
+                <strong>{historyTarget.stage}</strong> • Size{" "}
+                <strong>{historyTarget.size}</strong>
+              </DialogDescription>
+            )}
+          </DialogHeader>
+
+          {historyTarget && (
+            <div className="flex-1 overflow-y-auto pr-1 space-y-3 py-2">
+              {historyTarget.histories.length === 0 ? (
+                <p className="text-sm text-muted-foreground text-center py-6">
+                  Belum ada log history.
+                </p>
+              ) : (
+                historyTarget.histories.map((h) => {
+                  const cfg = ACTION_CONFIG[h.action] || {
+                    label: h.action,
+                    badgeClass: "bg-slate-100 text-slate-700",
+                  }
+                  const hasNoteDiff =
+                    h.previousNote && h.previousNote !== h.newNote
+
+                  return (
+                    <div
+                      key={h.id}
+                      className={`p-3 rounded-lg border text-xs space-y-1.5 ${
+                        h.action === "RESULT_REVISED"
+                          ? "border-amber-300 bg-amber-50/50"
+                          : "bg-slate-50/70"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <Badge variant="outline" className="font-mono text-[10px]">
+                            {getRoundLabel(h.round)}
+                          </Badge>
+                          <Badge variant="outline" className={cfg.badgeClass}>
+                            {cfg.label}
+                          </Badge>
+                        </div>
+                        <span className="font-mono text-[11px] text-muted-foreground">
+                          {formatWibDateTime(h.createdAt)}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 text-slate-700">
+                        <span className="text-muted-foreground">Status:</span>
+                        {h.previousStatus ? (
+                          <>
+                            <span>{getStatusDisplay(h.previousStatus)}</span>
+                            <ArrowRight className="w-3 h-3 text-slate-400" />
+                            <strong className="text-slate-900">
+                              {getStatusDisplay(h.newStatus)}
+                            </strong>
+                          </>
+                        ) : (
+                          <strong className="text-slate-900">
+                            {getStatusDisplay(h.newStatus)}
+                          </strong>
+                        )}
+                      </div>
+
+                      {(h.newNote || h.previousNote) && (
+                        <div className="bg-white p-2 rounded border space-y-1">
+                          {hasNoteDiff && (
+                            <div className="line-through text-slate-400">
+                              Catatan Lama: {h.previousNote}
+                            </div>
+                          )}
+                          <div className="text-slate-800">
+                            <span className="font-medium">Catatan:</span> {h.newNote || "-"}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="text-[11px] text-muted-foreground pt-0.5">
+                        Pelaku: <strong className="text-slate-700">{h.actorName}</strong> (
+                        <span className="font-mono">@{h.actorUsername}</span> • {h.actorRole})
+                      </div>
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setHistoryTarget(null)}>
+              Tutup
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* DIALOG 5: EDIT METADATA */}
+      <Dialog
+        open={Boolean(editTarget)}
+        onOpenChange={(open) => {
+          if (!open) setEditTarget(null)
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Edit Informasi Lab Test</DialogTitle>
+            <DialogDescription>
+              Perubahan Model, Stage, atau Size tetap dicatat di Audit History Log.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleConfirmEdit} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="edit-model">Model</Label>
+              <Input
+                id="edit-model"
+                value={editModel}
+                onChange={(e) => setEditModel(e.target.value.toUpperCase())}
+                className="uppercase"
+                required
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Stage</Label>
+              <Select
+                value={editStage}
+                onValueChange={(val) => {
+                  if (val && STAGES.includes(val as LabStage)) {
+                    setEditStage(val as LabStage)
+                  }
+                }}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="MST">MST (1 Size)</SelectItem>
+                  <SelectItem value="EXTREME">EXTREME (Multi Size)</SelectItem>
+                  <SelectItem value="FSR">FSR (1 Size)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="edit-size">Size</Label>
+              <Input
+                id="edit-size"
+                value={editSize}
+                onChange={(e) => setEditSize(e.target.value.toUpperCase())}
+                className="uppercase font-mono"
+                required
+              />
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setEditTarget(null)}
+                disabled={isPending}
+              >
+                Batal
+              </Button>
+              <Button type="submit" disabled={isPending}>
+                {isPending && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}
+                Simpan Perubahan
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ALERT DIALOG 6: DELETE CONFIRMATION (SUPER_ADMIN) */}
+      <AlertDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Hapus Data Lab Test?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Anda yakin ingin menghapus tracking{" "}
+              <strong>
+                {deleteTarget?.model} ({deleteTarget?.stage} Size {deleteTarget?.size})
+              </strong>{" "}
+              beserta seluruh riwayatnya? Tindakan ini tidak dapat dibatalkan.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isPending}>Batal</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleConfirmDelete}
+              disabled={isPending}
+              className="bg-red-600 hover:bg-red-700 text-white"
+            >
+              {isPending && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}
+              Hapus Permanen
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  )
+}
+
