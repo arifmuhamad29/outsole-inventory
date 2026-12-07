@@ -38,7 +38,11 @@ export type LabTestRecord = {
   submittedAt: string | null
   submittedById: string | null
   submittedByName: string | null
+  recipient: string | null
   handoverNote: string | null
+  labSubmittedAt: string | null
+  labSubmittedById: string | null
+  labSubmittedByName: string | null
   resultAt: string | null
   resultById: string | null
   resultByName: string | null
@@ -127,10 +131,14 @@ function resolveHandoverDate(
 function composeHandoverHistoryNote(
   cleanNote: string | null,
   isCustomDate: boolean,
-  formattedDate: string
+  formattedDate: string,
+  recipient?: string | null
 ): string | null {
-  if (!isCustomDate) return cleanNote
-  const prefix = `[Tgl Serah: ${formattedDate}]`
+  const tags: string[] = []
+  if (isCustomDate) tags.push(`[Tgl Serah: ${formattedDate}]`)
+  if (recipient) tags.push(`[Penerima: ${recipient}]`)
+  if (tags.length === 0) return cleanNote
+  const prefix = tags.join(" ")
   return cleanNote ? `${prefix} ${cleanNote}` : prefix
 }
 
@@ -233,6 +241,7 @@ export async function getLabTestDataAction(): Promise<{
   items: LabTestRecord[]
   globalHistories: LabTestHistoryRecord[]
   modelSuggestions: string[]
+  recipientSuggestions: string[]
   capabilities: LabTestActorCapabilities | null
 }> {
   try {
@@ -244,6 +253,7 @@ export async function getLabTestDataAction(): Promise<{
         items: [],
         globalHistories: [],
         modelSuggestions: [],
+        recipientSuggestions: [],
         capabilities: null,
       }
     }
@@ -255,6 +265,7 @@ export async function getLabTestDataAction(): Promise<{
         items: [],
         globalHistories: [],
         modelSuggestions: [],
+        recipientSuggestions: [],
         capabilities: authCtx.capabilities,
       }
     }
@@ -301,7 +312,11 @@ export async function getLabTestDataAction(): Promise<{
       submittedAt: item.submittedAt ? item.submittedAt.toISOString() : null,
       submittedById: item.submittedById,
       submittedByName: item.submittedByName,
+      recipient: item.recipient,
       handoverNote: item.handoverNote,
+      labSubmittedAt: item.labSubmittedAt ? item.labSubmittedAt.toISOString() : null,
+      labSubmittedById: item.labSubmittedById,
+      labSubmittedByName: item.labSubmittedByName,
       resultAt: item.resultAt ? item.resultAt.toISOString() : null,
       resultById: item.resultById,
       resultByName: item.resultByName,
@@ -327,8 +342,10 @@ export async function getLabTestDataAction(): Promise<{
     for (const o of outsoleModels) {
       if (o.model?.trim()) suggestionSet.add(o.model.trim().toUpperCase())
     }
+    const recipientSet = new Set<string>()
     for (const i of rawItems) {
       if (i.model?.trim()) suggestionSet.add(i.model.trim().toUpperCase())
+      if (i.recipient?.trim()) recipientSet.add(i.recipient.trim())
     }
 
     return {
@@ -336,6 +353,7 @@ export async function getLabTestDataAction(): Promise<{
       items,
       globalHistories,
       modelSuggestions: Array.from(suggestionSet).sort(),
+      recipientSuggestions: Array.from(recipientSet).sort(),
       capabilities: authCtx.capabilities,
     }
   } catch (error) {
@@ -346,6 +364,7 @@ export async function getLabTestDataAction(): Promise<{
       items: [],
       globalHistories: [],
       modelSuggestions: [],
+      recipientSuggestions: [],
       capabilities: null,
     }
   }
@@ -355,8 +374,8 @@ export async function createLabTestAction(input: {
   model: string
   stage: string
   entries: { size: string; qty: number }[]
-  handoverImmediately?: boolean
   handoverDate?: string
+  recipient?: string
   handoverNote?: string
 }) {
   try {
@@ -461,17 +480,14 @@ export async function createLabTestAction(input: {
       }
     }
 
-    const handoverNow = Boolean(input.handoverImmediately)
     const cleanNote = input.handoverNote?.trim() || null
+    const cleanRecipient = input.recipient?.trim() || null
     const now = new Date()
-    const resolvedHandover = handoverNow ? resolveHandoverDate(input.handoverDate, now) : null
-    if (resolvedHandover?.error) {
-      return { success: false, message: resolvedHandover.error }
+    const resolvedDate = resolveHandoverDate(input.handoverDate, now)
+    if (resolvedDate.error) {
+      return { success: false, message: resolvedDate.error }
     }
 
-    const historyHandoverNote = resolvedHandover
-      ? composeHandoverHistoryNote(cleanNote, resolvedHandover.isCustomDate, resolvedHandover.formattedDate)
-      : null
     const { user } = authCtx
 
     await prisma.$transaction(async (tx) => {
@@ -483,21 +499,32 @@ export async function createLabTestAction(input: {
             size: entry.size,
             qty: entry.qty,
             currentRound: 1,
-            handoverStatus: handoverNow ? "SUBMITTED" : "PENDING",
-            resultStatus: handoverNow ? "ON_TEST" : "PENDING",
-            submittedAt: resolvedHandover ? resolvedHandover.date : null,
-            submittedById: handoverNow ? user.id : null,
-            submittedByName: handoverNow ? user.name : null,
-            handoverNote: handoverNow ? cleanNote : null,
+            handoverStatus: "AT_CE",
+            resultStatus: "PENDING",
+            submittedAt: resolvedDate.date,
+            submittedById: user.id,
+            submittedByName: user.name,
+            recipient: cleanRecipient,
+            handoverNote: cleanNote,
+            labSubmittedAt: null,
+            labSubmittedById: null,
+            labSubmittedByName: null,
             createdById: user.id,
             createdByName: user.name,
           },
         })
 
-        const createdNote =
-          !handoverNow && cleanNote
-            ? `Qty: ${entry.qty} — ${cleanNote}`
-            : `Qty: ${entry.qty}`
+        const createdTags: string[] = []
+        if (resolvedDate.isCustomDate) {
+          createdTags.push(`[Tgl ke CE: ${resolvedDate.formattedDate}]`)
+        }
+        if (cleanRecipient) {
+          createdTags.push(`[Penerima CE: ${cleanRecipient}]`)
+        }
+        const prefix = createdTags.length > 0 ? `${createdTags.join(" ")} ` : ""
+        const createdNote = cleanNote
+          ? `${prefix}Qty: ${entry.qty} — ${cleanNote}`
+          : `${prefix}Qty: ${entry.qty}`
 
         await tx.labTestHistory.create({
           data: {
@@ -515,32 +542,13 @@ export async function createLabTestAction(input: {
             createdAt: now,
           },
         })
-
-        if (handoverNow) {
-          await tx.labTestHistory.create({
-            data: {
-              labTestId: created.id,
-              round: 1,
-              action: "HANDED_OVER",
-              previousStatus: "PENDING",
-              newStatus: "ON_TEST",
-              previousNote: null,
-              newNote: historyHandoverNote,
-              actorId: user.id,
-              actorName: user.name,
-              actorUsername: user.username,
-              actorRole: user.role,
-              createdAt: new Date(now.getTime() + 1),
-            },
-          })
-        }
       }
     })
 
     revalidatePath("/lab-test")
     return {
       success: true,
-      message: `${cleanEntries.length} data Lab Test (${cleanModel} - ${cleanStage}) berhasil ditambahkan.`,
+      message: `${cleanEntries.length} data Lab Test (${cleanModel} - ${cleanStage}) berhasil dicatat (Diberikan ke CE).`,
     }
   } catch (error) {
     console.error("Create Lab Test Error:", error)
@@ -554,6 +562,7 @@ export async function createLabTestAction(input: {
 export async function handoverToLabAction(input: {
   labTestIds: string[]
   handoverDate?: string
+  recipient?: string
   handoverNote?: string
 }) {
   try {
@@ -582,44 +591,48 @@ export async function handoverToLabAction(input: {
     }
 
     for (const item of items) {
-      const isEligible = item.handoverStatus === "PENDING" || item.resultStatus === "RETEST"
-      if (!isEligible) {
+      if (item.resultStatus !== "RETEST") {
         return {
           success: false,
-          message: `Item ${item.model} (${item.stage} Size ${item.size}) saat ini berstatus ${item.resultStatus} dan tidak dalam antrean penyerahan / retest.`,
+          message: `Item ${item.model} (${item.stage} Size ${item.size}) saat ini berstatus ${item.resultStatus}. Hanya item berstatus RETEST yang dapat diserahkan ulang ke CE.`,
         }
       }
     }
 
     const cleanNote = input.handoverNote?.trim() || null
+    const cleanRecipient = input.recipient?.trim() || null
     const now = new Date()
     const resolvedHandover = resolveHandoverDate(input.handoverDate, now)
     if (resolvedHandover.error) {
       return { success: false, message: resolvedHandover.error }
     }
-    const historyHandoverNote = composeHandoverHistoryNote(
-      cleanNote,
-      resolvedHandover.isCustomDate,
-      resolvedHandover.formattedDate
-    )
     const { user } = authCtx
 
     await prisma.$transaction(async (tx) => {
       for (const item of items) {
-        const isRetestRound = item.resultStatus === "RETEST"
-        const nextRound = isRetestRound ? item.currentRound + 1 : item.currentRound
-        const previousStatus = isRetestRound ? "RETEST" : "PENDING"
+        const nextRound = item.currentRound + 1
+        const finalRecipient = cleanRecipient ?? item.recipient
+        const perItemHistoryNote = composeHandoverHistoryNote(
+          cleanNote,
+          resolvedHandover.isCustomDate,
+          resolvedHandover.formattedDate,
+          finalRecipient
+        )
 
         await tx.labTest.update({
           where: { id: item.id },
           data: {
             currentRound: nextRound,
-            handoverStatus: "SUBMITTED",
-            resultStatus: "ON_TEST",
+            handoverStatus: "AT_CE",
+            resultStatus: "PENDING",
             submittedAt: resolvedHandover.date,
             submittedById: user.id,
             submittedByName: user.name,
+            recipient: finalRecipient,
             handoverNote: cleanNote,
+            labSubmittedAt: null,
+            labSubmittedById: null,
+            labSubmittedByName: null,
             resultAt: null,
             resultById: null,
             resultByName: null,
@@ -632,10 +645,10 @@ export async function handoverToLabAction(input: {
             labTestId: item.id,
             round: nextRound,
             action: "HANDED_OVER",
-            previousStatus,
-            newStatus: "ON_TEST",
+            previousStatus: "RETEST",
+            newStatus: "PENDING",
             previousNote: item.resultNote,
-            newNote: historyHandoverNote,
+            newNote: perItemHistoryNote,
             actorId: user.id,
             actorName: user.name,
             actorUsername: user.username,
@@ -649,20 +662,21 @@ export async function handoverToLabAction(input: {
     revalidatePath("/lab-test")
     return {
       success: true,
-      message: `${items.length} sampel outsole berhasil ditandai Sudah Diserahkan ke Lab.`,
+      message: `${items.length} sampel outsole Retest berhasil diserahkan ulang ke pihak CE.`,
     }
   } catch (error) {
-    console.error("Handover To Lab Error:", error)
+    console.error("Handover To CE Error:", error)
     return {
       success: false,
-      message: error instanceof Error ? error.message : "Gagal memperbarui status penyerahan.",
+      message: error instanceof Error ? error.message : "Gagal memperbarui status penyerahan retest.",
     }
   }
 }
 
 export async function updateLabTestResultAction(input: {
   labTestId: string
-  result: "PASS" | "RETEST"
+  labSubmittedDate: string
+  result: "ON_TEST" | "PASS" | "RETEST"
   note?: string
 }) {
   try {
@@ -673,12 +687,23 @@ export async function updateLabTestResultAction(input: {
     if (!authCtx.capabilities.canUpdateResult) {
       return {
         success: false,
-        message: "Akses ditolak: Akun Anda tidak memiliki izin untuk menginput/mengubah hasil Lab Test.",
+        message: "Akses ditolak: Akun Anda tidak memiliki izin untuk menginput/mengubah data Lab Test.",
       }
     }
 
-    if (input.result !== "PASS" && input.result !== "RETEST") {
-      return { success: false, message: "Hasil tes hanya boleh PASS atau RETEST." }
+    if (input.result !== "ON_TEST" && input.result !== "PASS" && input.result !== "RETEST") {
+      return { success: false, message: "Status Lab hanya boleh ON_TEST, PASS, atau RETEST." }
+    }
+
+    const cleanLabDate = (input.labSubmittedDate || "").trim()
+    if (!cleanLabDate) {
+      return { success: false, message: "Tanggal diserahkan ke Lab wajib diisi." }
+    }
+
+    const now = new Date()
+    const resolvedLabDate = resolveHandoverDate(cleanLabDate, now)
+    if (resolvedLabDate.error) {
+      return { success: false, message: resolvedLabDate.error }
     }
 
     const labTest = await prisma.labTest.findUnique({
@@ -689,22 +714,23 @@ export async function updateLabTestResultAction(input: {
       return { success: false, message: "Data Lab Test tidak ditemukan." }
     }
 
-    if (labTest.handoverStatus !== "SUBMITTED") {
-      return {
-        success: false,
-        message: "Tidak dapat mengisi hasil: Team Bottom belum menyerahkan outsole ke Lab.",
-      }
-    }
-
     const trimmedNote = (input.note || "").trim()
-    const isRevision = labTest.resultStatus === "PASS" || labTest.resultStatus === "RETEST"
+    const existingLabDateStr = labTest.labSubmittedAt ? toWibYyyyMmDd(labTest.labSubmittedAt) : ""
+    const labDateChanged = Boolean(existingLabDateStr) && existingLabDateStr !== cleanLabDate
+    const hadFinalResult = labTest.resultStatus === "PASS" || labTest.resultStatus === "RETEST"
 
-    if (isRevision && labTest.resultStatus === input.result && (labTest.resultNote || "") === trimmedNote) {
+    if (
+      existingLabDateStr === cleanLabDate &&
+      labTest.resultStatus === input.result &&
+      (labTest.resultNote || "") === trimmedNote
+    ) {
       return {
         success: false,
-        message: "Tidak ada perubahan status maupun catatan untuk disimpan.",
+        message: "Tidak ada perubahan tanggal masuk Lab, status, maupun catatan untuk disimpan.",
       }
     }
+
+    const isRevision = hadFinalResult || labDateChanged
 
     if (input.result === "RETEST" && !trimmedNote) {
       return {
@@ -716,27 +742,48 @@ export async function updateLabTestResultAction(input: {
     if (isRevision && !trimmedNote) {
       return {
         success: false,
-        message: "Catatan (Note) wajib diisi saat melakukan revisi hasil Lab Test demi jejak audit.",
+        message: "Catatan (Note) wajib diisi saat merevisi tanggal masuk Lab atau hasil tes demi jejak audit.",
       }
     }
 
-    const now = new Date()
     const { user } = authCtx
     const actionName = isRevision
       ? "RESULT_REVISED"
-      : input.result === "PASS"
-        ? "RESULT_PASS"
-        : "RESULT_RETEST"
+      : input.result === "ON_TEST"
+        ? "SUBMITTED_TO_LAB"
+        : input.result === "PASS"
+          ? "RESULT_PASS"
+          : "RESULT_RETEST"
+
+    const oldLabDateLabel = labTest.labSubmittedAt ? formatWibDateOnly(labTest.labSubmittedAt) : null
+    const historyPreviousNote = labDateChanged && oldLabDateLabel
+      ? labTest.resultNote
+        ? `[Tgl ke Lab: ${oldLabDateLabel}] ${labTest.resultNote}`
+        : `[Tgl ke Lab: ${oldLabDateLabel}]`
+      : labTest.resultNote
+    const historyNewNote = labDateChanged
+      ? `[Tgl ke Lab: ${oldLabDateLabel} → ${resolvedLabDate.formattedDate}] ${trimmedNote}`.trim()
+      : !existingLabDateStr
+        ? trimmedNote
+          ? `[Tgl ke Lab: ${resolvedLabDate.formattedDate}] ${trimmedNote}`
+          : `[Tgl ke Lab: ${resolvedLabDate.formattedDate}]`
+        : trimmedNote || null
+
+    const isFinalResult = input.result === "PASS" || input.result === "RETEST"
 
     await prisma.$transaction(async (tx) => {
       await tx.labTest.update({
         where: { id: labTest.id },
         data: {
+          handoverStatus: "AT_LAB",
+          labSubmittedAt: resolvedLabDate.date,
+          labSubmittedById: user.id,
+          labSubmittedByName: user.name,
           resultStatus: input.result,
           resultNote: trimmedNote || null,
-          resultAt: now,
-          resultById: user.id,
-          resultByName: user.name,
+          resultAt: isFinalResult ? now : null,
+          resultById: isFinalResult ? user.id : null,
+          resultByName: isFinalResult ? user.name : null,
         },
       })
 
@@ -747,8 +794,8 @@ export async function updateLabTestResultAction(input: {
           action: actionName,
           previousStatus: labTest.resultStatus,
           newStatus: input.result,
-          previousNote: labTest.resultNote,
-          newNote: trimmedNote || null,
+          previousNote: historyPreviousNote,
+          newNote: historyNewNote,
           actorId: user.id,
           actorName: user.name,
           actorUsername: user.username,
@@ -762,8 +809,10 @@ export async function updateLabTestResultAction(input: {
     return {
       success: true,
       message: isRevision
-        ? `Revisi hasil (${input.result}) tercatat di audit log.`
-        : `Hasil Lab (${input.result}) berhasil disimpan.`,
+        ? `Revisi data Lab (${input.result}) tercatat di audit log.`
+        : input.result === "ON_TEST"
+          ? "Tanggal diserahkan ke Lab berhasil dicatat (On Test)."
+          : `Hasil Lab (${input.result}) berhasil disimpan.`,
     }
   } catch (error) {
     console.error("Update Lab Result Error:", error)
@@ -780,6 +829,7 @@ export async function updateLabTestMetadataAction(input: {
   size: string
   qty: number
   stage: string
+  recipient?: string
   handoverDate?: string
 }) {
   try {
@@ -806,6 +856,7 @@ export async function updateLabTestMetadataAction(input: {
     const cleanSize = (input.size || "").trim().toUpperCase()
     const cleanQty = Math.floor(Number(input.qty))
     const cleanStage = normalizeStage(input.stage || "")
+    const cleanRecipient = input.recipient?.trim() || null
 
     if (!cleanModel || !cleanSize || !cleanStage) {
       return { success: false, message: "Model, Stage, dan Size wajib diisi dengan valid." }
@@ -821,7 +872,7 @@ export async function updateLabTestMetadataAction(input: {
     let oldHandoverLabel = ""
     let newHandoverLabel = ""
 
-    if (existing.handoverStatus === "SUBMITTED" && input.handoverDate?.trim()) {
+    if (input.handoverDate?.trim()) {
       const resolved = resolveHandoverDate(input.handoverDate, now)
       if (resolved.error) {
         return { success: false, message: resolved.error }
@@ -835,11 +886,13 @@ export async function updateLabTestMetadataAction(input: {
       }
     }
 
+    const recipientChanged = (existing.recipient || null) !== cleanRecipient
     const metadataChanged =
       existing.model !== cleanModel ||
       existing.size !== cleanSize ||
       existing.qty !== cleanQty ||
-      existing.stage !== cleanStage
+      existing.stage !== cleanStage ||
+      recipientChanged
 
     if (!metadataChanged && !handoverDateChanged) {
       return { success: false, message: "Tidak ada perubahan data." }
@@ -892,6 +945,10 @@ export async function updateLabTestMetadataAction(input: {
       `Size: ${cleanSize}`,
       `Qty: ${cleanQty}`,
     ]
+    if (recipientChanged) {
+      oldParts.push(`Penerima: ${existing.recipient || "-"}`)
+      newParts.push(`Penerima: ${cleanRecipient || "-"}`)
+    }
     if (handoverDateChanged) {
       oldParts.push(`Tgl Serah: ${oldHandoverLabel}`)
       newParts.push(`Tgl Serah: ${newHandoverLabel}`)
@@ -907,6 +964,7 @@ export async function updateLabTestMetadataAction(input: {
           stage: cleanStage,
           size: cleanSize,
           qty: cleanQty,
+          recipient: cleanRecipient,
           ...(updatedSubmittedAt ? { submittedAt: updatedSubmittedAt } : {}),
         },
       })

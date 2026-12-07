@@ -430,15 +430,20 @@ model LabTest {
   size            String
   qty             Int              @default(1)
   stage           String           // "MST", "EXTREME", "FSR", or "OTHER"
-  currentRound    Int              @default(1)
-  handoverStatus  String           @default("PENDING") // "PENDING" | "SUBMITTED"
-  resultStatus    String           @default("PENDING") // "PENDING" | "ON_TEST" | "PASS" | "RETEST"
-  resultNote      String?
+  currentRound       Int              @default(1)
+  handoverStatus     String           @default("AT_CE") // "AT_CE" | "AT_LAB"
+  resultStatus       String           @default("PENDING") // "PENDING" | "ON_TEST" | "PASS" | "RETEST"
+  resultNote         String?
 
-  submittedAt     DateTime?
-  submittedById   String?
-  submittedByName String?
-  handoverNote    String?
+  submittedAt        DateTime?
+  submittedById      String?
+  submittedByName    String?
+  recipient          String?
+  handoverNote       String?
+
+  labSubmittedAt     DateTime?
+  labSubmittedById   String?
+  labSubmittedByName String?
 
   resultAt        DateTime?
   resultById      String?
@@ -465,7 +470,7 @@ model LabTestHistory {
   labTestId       String
   labTest         LabTest  @relation(fields: [labTestId], references: [id], onDelete: Cascade)
   round           Int      @default(1)
-  action          String   // "CREATED" | "HANDED_OVER" | "RESULT_PASS" | "RESULT_RETEST" | "RESULT_REVISED" | "INFO_UPDATED"
+  action          String   // "CREATED" | "HANDED_OVER" | "SUBMITTED_TO_LAB" | "RESULT_PASS" | "RESULT_RETEST" | "RESULT_REVISED" | "INFO_UPDATED"
   previousStatus  String?
   newStatus       String?
   previousNote    String?

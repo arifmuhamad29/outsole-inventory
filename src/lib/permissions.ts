@@ -16,8 +16,8 @@ export const PERMISSIONS = [
   { id: "VIEW_SHOE_LAST", label: "Lihat Shoe Last" },
   { id: "MANAGE_SHOE_LAST", label: "Kelola Shoe Last" },
   { id: "VIEW_LAB_TEST", label: "Lihat Lab Test (Read-Only)" },
-  { id: "MANAGE_LAB_TEST", label: "Kelola Lab Test (Input & Serah Team Bottom)" },
-  { id: "UPDATE_LAB_TEST_RESULT", label: "Update Hasil Lab Test (Khusus Lab: Pass / Retest + Note)" }
+  { id: "MANAGE_LAB_TEST", label: "Kelola Lab Test (Development: Input & Serah ke CE)" },
+  { id: "UPDATE_LAB_TEST_RESULT", label: "Update Lab Test (Akun Lab: Tgl Diserahkan ke Lab & Hasil Pass/Retest)" }
 ] as const;
 
 export type PermissionId = typeof PERMISSIONS[number]["id"];

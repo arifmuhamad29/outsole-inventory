@@ -91,10 +91,14 @@ const STAGE_BADGE_MAP: Record<string, string> = {
 
 const ACTION_CONFIG: Record<string, { label: string; badgeClass: string }> = {
   CREATED: {
-    label: "DIBUAT",
-    badgeClass: "bg-slate-100 text-slate-700 border-slate-300",
+    label: "DIBERIKAN KE CE",
+    badgeClass: "bg-sky-50 text-sky-700 border-sky-200",
   },
   HANDED_OVER: {
+    label: "RETEST KE CE",
+    badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200",
+  },
+  SUBMITTED_TO_LAB: {
     label: "DISERAHKAN KE LAB",
     badgeClass: "bg-blue-50 text-blue-700 border-blue-200",
   },
@@ -107,12 +111,12 @@ const ACTION_CONFIG: Record<string, { label: string; badgeClass: string }> = {
     badgeClass: "bg-rose-50 text-rose-700 border-rose-200",
   },
   RESULT_REVISED: {
-    label: "REVISI HASIL / NOTE",
+    label: "REVISI LAB / HASIL",
     badgeClass: "bg-amber-50 text-amber-800 border-amber-300 font-semibold",
   },
   INFO_UPDATED: {
     label: "EDIT DATA",
-    badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200",
+    badgeClass: "bg-slate-100 text-slate-700 border-slate-300",
   },
 }
 
@@ -163,7 +167,7 @@ function getRoundLabel(round: number): string {
 function getStatusDisplay(status: string | null | undefined): string {
   switch (status) {
     case "PENDING":
-      return "Belum Diserahkan"
+      return "Di CE (Belum ke Lab)"
     case "ON_TEST":
       return "On Test (Di Lab)"
     case "PASS":
@@ -179,6 +183,7 @@ export default function LabTestPage() {
   const [items, setItems] = useState<LabTestRecord[]>([])
   const [globalHistories, setGlobalHistories] = useState<LabTestHistoryRecord[]>([])
   const [modelSuggestions, setModelSuggestions] = useState<string[]>([])
+  const [recipientSuggestions, setRecipientSuggestions] = useState<string[]>([])
   const [capabilities, setCapabilities] = useState<LabTestActorCapabilities | null>(null)
   const [loading, setLoading] = useState(true)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -204,18 +209,20 @@ export default function LabTestPage() {
   const [sizeRows, setSizeRows] = useState<{ id: string; size: string; qty: string }[]>([
     { id: "row-1", size: "", qty: "1" },
   ])
-  const [createHandoverNow, setCreateHandoverNow] = useState(false)
   const [createHandoverDate, setCreateHandoverDate] = useState(getTodayWibInputValue)
+  const [createRecipient, setCreateRecipient] = useState("")
   const [createNote, setCreateNote] = useState("")
 
-  // Handover Dialog State
+  // Handover Dialog State (Retest to CE)
   const [handoverTargets, setHandoverTargets] = useState<LabTestRecord[]>([])
   const [handoverDate, setHandoverDate] = useState(getTodayWibInputValue)
+  const [handoverRecipient, setHandoverRecipient] = useState("")
   const [handoverNote, setHandoverNote] = useState("")
 
   // Update / Revise Result Dialog State (Lab Account)
   const [resultTarget, setResultTarget] = useState<LabTestRecord | null>(null)
-  const [resultChoice, setResultChoice] = useState<"PASS" | "RETEST">("PASS")
+  const [resultLabDate, setResultLabDate] = useState(getTodayWibInputValue)
+  const [resultChoice, setResultChoice] = useState<"ON_TEST" | "PASS" | "RETEST">("ON_TEST")
   const [resultNoteInput, setResultNoteInput] = useState("")
 
   // Item History Timeline Modal
@@ -227,6 +234,7 @@ export default function LabTestPage() {
   const [editStage, setEditStage] = useState<LabStage>("MST")
   const [editSize, setEditSize] = useState("")
   const [editQty, setEditQty] = useState("1")
+  const [editRecipient, setEditRecipient] = useState("")
   const [editHandoverDate, setEditHandoverDate] = useState("")
 
   // Delete AlertDialog (SUPER_ADMIN only)
@@ -243,6 +251,7 @@ export default function LabTestPage() {
         setItems(res.items)
         setGlobalHistories(res.globalHistories)
         setModelSuggestions(res.modelSuggestions)
+        setRecipientSuggestions(res.recipientSuggestions)
         setCapabilities(res.capabilities)
         setHistoryTarget((prev) => (prev ? res.items.find((i) => i.id === prev.id) || prev : null))
         setSelectedIds((prev) => prev.filter((id) => res.items.some((i) => i.id === id)))
@@ -261,13 +270,11 @@ export default function LabTestPage() {
   // KPI metrics
   const kpi = useMemo(() => {
     const total = items.length
-    const pendingHandover = items.filter((i) => i.handoverStatus === "PENDING").length
-    const onTest = items.filter(
-      (i) => i.handoverStatus === "SUBMITTED" && i.resultStatus === "ON_TEST"
-    ).length
+    const atCe = items.filter((i) => i.resultStatus === "PENDING").length
+    const onTest = items.filter((i) => i.resultStatus === "ON_TEST").length
     const retest = items.filter((i) => i.resultStatus === "RETEST").length
     const pass = items.filter((i) => i.resultStatus === "PASS").length
-    return { total, pendingHandover, onTest, retest, pass }
+    return { total, atCe, onTest, retest, pass }
   }, [items])
 
   // Filtered Tracking Items
@@ -275,13 +282,8 @@ export default function LabTestPage() {
     const q = searchQuery.trim().toLowerCase()
     return items.filter((item) => {
       if (stageFilter !== "ALL" && item.stage !== stageFilter) return false
-      if (statusFilter === "PENDING" && item.handoverStatus !== "PENDING") return false
-      if (
-        statusFilter === "ON_TEST" &&
-        !(item.handoverStatus === "SUBMITTED" && item.resultStatus === "ON_TEST")
-      ) {
-        return false
-      }
+      if (statusFilter === "PENDING" && item.resultStatus !== "PENDING") return false
+      if (statusFilter === "ON_TEST" && item.resultStatus !== "ON_TEST") return false
       if (statusFilter === "RETEST" && item.resultStatus !== "RETEST") return false
       if (statusFilter === "PASS" && item.resultStatus !== "PASS") return false
 
@@ -293,16 +295,18 @@ export default function LabTestPage() {
         (item.resultNote || "").toLowerCase().includes(q) ||
         (item.handoverNote || "").toLowerCase().includes(q) ||
         (item.submittedByName || "").toLowerCase().includes(q) ||
+        (item.recipient || "").toLowerCase().includes(q) ||
+        (item.labSubmittedByName || "").toLowerCase().includes(q) ||
         (item.resultByName || "").toLowerCase().includes(q)
       )
     })
   }, [items, searchQuery, stageFilter, statusFilter])
 
-  // Eligible items for handover among currently filtered rows
+  // Eligible items for Retest handover from Dev to CE
   const eligibleFilteredIds = useMemo(
     () =>
       filteredItems
-        .filter((i) => i.handoverStatus === "PENDING" || i.resultStatus === "RETEST")
+        .filter((i) => i.resultStatus === "RETEST")
         .map((i) => i.id),
     [filteredItems]
   )
@@ -355,8 +359,8 @@ export default function LabTestPage() {
     setCreateModel("")
     setCreateStage("MST")
     setSizeRows([{ id: "row-1", size: "", qty: "1" }])
-    setCreateHandoverNow(false)
     setCreateHandoverDate(getTodayWibInputValue())
+    setCreateRecipient("")
     setCreateNote("")
   }
 
@@ -394,8 +398,8 @@ export default function LabTestPage() {
         model: createModel,
         stage: createStage,
         entries,
-        handoverImmediately: createHandoverNow,
-        handoverDate: createHandoverNow ? createHandoverDate : undefined,
+        handoverDate: createHandoverDate,
+        recipient: createRecipient,
         handoverNote: createNote,
       })
       if (res.success) {
@@ -412,6 +416,7 @@ export default function LabTestPage() {
   const openHandoverModal = (targets: LabTestRecord[]) => {
     setHandoverTargets(targets)
     setHandoverDate(getTodayWibInputValue())
+    setHandoverRecipient(targets.length === 1 ? targets[0].recipient || "" : "")
     setHandoverNote("")
   }
 
@@ -423,6 +428,7 @@ export default function LabTestPage() {
       const res = await handoverToLabAction({
         labTestIds: handoverTargets.map((t) => t.id),
         handoverDate,
+        recipient: handoverRecipient,
         handoverNote,
       })
       if (res.success) {
@@ -439,7 +445,16 @@ export default function LabTestPage() {
 
   const openResultModal = (item: LabTestRecord) => {
     setResultTarget(item)
-    setResultChoice(item.resultStatus === "RETEST" ? "RETEST" : "PASS")
+    setResultLabDate(
+      item.labSubmittedAt ? toWibInputDate(item.labSubmittedAt) : getTodayWibInputValue()
+    )
+    if (item.resultStatus === "PASS") {
+      setResultChoice("PASS")
+    } else if (item.resultStatus === "RETEST") {
+      setResultChoice("RETEST")
+    } else {
+      setResultChoice("ON_TEST")
+    }
     setResultNoteInput(item.resultNote || "")
   }
 
@@ -450,16 +465,17 @@ export default function LabTestPage() {
     startTransition(async () => {
       const res = await updateLabTestResultAction({
         labTestId: resultTarget.id,
+        labSubmittedDate: resultLabDate,
         result: resultChoice,
         note: resultNoteInput,
       })
       if (res.success) {
-        toast.success("Hasil Lab Disimpan", { description: res.message })
+        toast.success("Data Lab Disimpan", { description: res.message })
         setResultTarget(null)
         setResultNoteInput("")
         await loadData()
       } else {
-        toast.error("Gagal Menyimpan Hasil", { description: res.message })
+        toast.error("Gagal Menyimpan Data Lab", { description: res.message })
       }
     })
   }
@@ -470,9 +486,8 @@ export default function LabTestPage() {
     setEditStage((item.stage as LabStage) || "MST")
     setEditSize(item.size)
     setEditQty(String(item.qty || 1))
-    setEditHandoverDate(
-      item.handoverStatus === "SUBMITTED" ? toWibInputDate(item.submittedAt) : ""
-    )
+    setEditRecipient(item.recipient || "")
+    setEditHandoverDate(toWibInputDate(item.submittedAt || item.createdAt))
   }
 
   const handleConfirmEdit = (e: React.FormEvent) => {
@@ -492,8 +507,8 @@ export default function LabTestPage() {
         stage: editStage,
         size: editSize,
         qty: parsedQty,
-        handoverDate:
-          editTarget.handoverStatus === "SUBMITTED" ? editHandoverDate : undefined,
+        recipient: editRecipient,
+        handoverDate: editHandoverDate,
       })
       if (res.success) {
         toast.success("Data Diperbarui", { description: res.message })
@@ -531,15 +546,20 @@ export default function LabTestPage() {
       Size: item.size,
       Qty: item.qty,
       Ronde: getRoundLabel(item.currentRound),
-      "Status Penyerahan":
-        item.handoverStatus === "SUBMITTED"
-          ? "Sudah Diserahkan ke Lab"
+      "Status Alur":
+        item.resultStatus === "PASS"
+          ? "PASS"
           : item.resultStatus === "RETEST"
-            ? "Perlu Serah Retest"
-            : "Belum Diserahkan",
-      "Diserahkan Oleh": item.submittedByName || "-",
-      "Tanggal Penyerahan (WIB)": formatWibDate(item.submittedAt),
-      "Catatan Penyerahan": item.handoverNote || "-",
+            ? "RETEST"
+            : item.resultStatus === "ON_TEST"
+              ? "Sedang Dites di Lab"
+              : "Sudah Diberikan ke CE",
+      "Diserahkan Dev Oleh": item.submittedByName || "-",
+      "Penerima (CE)": item.recipient || "-",
+      "Tgl Diberikan ke CE (WIB)": formatWibDate(item.submittedAt || item.createdAt),
+      "Catatan ke CE": item.handoverNote || "-",
+      "Tgl Diserahkan ke Lab (WIB)": formatWibDate(item.labSubmittedAt),
+      "Dicatat Masuk Lab Oleh": item.labSubmittedByName || "-",
       "Hasil Lab": getStatusDisplay(item.resultStatus),
       "Catatan Hasil Lab (Note)": item.resultNote || "-",
       "Diperiksa Oleh (Lab)": item.resultByName || "-",
@@ -618,11 +638,11 @@ export default function LabTestPage() {
             ) : canUpdateResult && !canManage ? (
               <Badge className="bg-emerald-600 text-white gap-1">
                 <ShieldCheck className="w-3.5 h-3.5" />
-                Mode Akun Lab (Khusus Pass / Retest + Note)
+                Mode Akun Lab (Tgl Masuk Lab &amp; Pass / Retest)
               </Badge>
             ) : canManage && !canUpdateResult ? (
               <Badge className="bg-blue-600 text-white">
-                Mode Team Bottom (Input & Penyerahan)
+                Mode Development (Serah ke CE)
               </Badge>
             ) : canManage && canUpdateResult ? (
               <Badge className="bg-slate-700 text-white">Akses Penuh</Badge>
@@ -631,7 +651,7 @@ export default function LabTestPage() {
             )}
           </div>
           <p className="text-sm text-muted-foreground">
-            Pelacakan penyerahan outsole oleh Team Bottom ke Lab (MST &amp; FSR: 1 size; EXTREME &amp; OTHER: multi-size) beserta hasil tes dan jejak audit permanen.
+            Pelacakan alur sampel: Development serahkan ke CE → CE teruskan ke Lab → Lab input tanggal masuk Lab &amp; hasil tes (MST &amp; FSR: 1 size; EXTREME &amp; OTHER: multi-size).
           </p>
         </div>
 
@@ -698,8 +718,8 @@ export default function LabTestPage() {
           }`}
         >
           <CardContent className="p-4">
-            <p className="text-xs font-medium text-amber-700">Belum Diserahkan</p>
-            <p className="text-2xl font-bold text-amber-800 mt-1">{kpi.pendingHandover}</p>
+            <p className="text-xs font-medium text-amber-700">Di CE (Belum ke Lab)</p>
+            <p className="text-2xl font-bold text-amber-800 mt-1">{kpi.atCe}</p>
           </CardContent>
         </Card>
 
@@ -806,7 +826,7 @@ export default function LabTestPage() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="ALL">Semua Status</SelectItem>
-                  <SelectItem value="PENDING">Belum Diserahkan</SelectItem>
+                  <SelectItem value="PENDING">Di CE (Belum ke Lab)</SelectItem>
                   <SelectItem value="ON_TEST">On Test (Di Lab)</SelectItem>
                   <SelectItem value="RETEST">Perlu Retest</SelectItem>
                   <SelectItem value="PASS">PASS</SelectItem>
@@ -823,7 +843,7 @@ export default function LabTestPage() {
                 className="gap-1.5 bg-blue-600 hover:bg-blue-700 text-white shrink-0"
               >
                 <Send className="w-4 h-4" />
-                Serahkan Terpilih ke Lab ({selectedIds.length})
+                Serahkan Retest ke CE ({selectedIds.length})
               </Button>
             )}
           </div>
@@ -854,7 +874,9 @@ export default function LabTestPage() {
                   <TableHead>Size</TableHead>
                   <TableHead>Qty</TableHead>
                   <TableHead>Ronde</TableHead>
-                  <TableHead>Status Team Bottom</TableHead>
+                  <TableHead>Dev → CE</TableHead>
+                  <TableHead>Penerima (CE)</TableHead>
+                  <TableHead>Tgl Masuk Lab</TableHead>
                   <TableHead>Hasil Lab &amp; Note</TableHead>
                   <TableHead className="text-right">Aksi</TableHead>
                 </TableRow>
@@ -863,7 +885,7 @@ export default function LabTestPage() {
                 {filteredItems.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={canManage ? 9 : 8}
+                      colSpan={canManage ? 11 : 10}
                       className="h-32 text-center text-muted-foreground"
                     >
                       Belum ada data Lab Test yang cocok dengan filter.
@@ -871,8 +893,7 @@ export default function LabTestPage() {
                   </TableRow>
                 ) : (
                   filteredItems.map((item) => {
-                    const isEligibleForHandover =
-                      item.handoverStatus === "PENDING" || item.resultStatus === "RETEST"
+                    const isEligibleForHandover = item.resultStatus === "RETEST"
                     const isChecked = selectedIds.includes(item.id)
 
                     return (
@@ -930,19 +951,33 @@ export default function LabTestPage() {
                           </Badge>
                         </TableCell>
 
-                        <TableCell className="min-w-[200px]">
-                          {item.handoverStatus === "SUBMITTED" ? (
+                        <TableCell className="min-w-[180px]">
+                          {item.resultStatus === "RETEST" ? (
                             <div className="space-y-1">
                               <Badge
                                 variant="outline"
-                                className="bg-blue-50 text-blue-700 border-blue-200 gap-1"
+                                className="bg-orange-50 text-orange-700 border-orange-200 gap-1"
                               >
-                                <PackageCheck className="w-3 h-3" />
-                                Sudah Diserahkan
+                                <Clock className="w-3 h-3" />
+                                Perlu Retest ke CE
                               </Badge>
                               <div className="text-[11px] text-muted-foreground leading-snug">
+                                <div>Tgl Sebelum: {formatWibDate(item.submittedAt || item.createdAt)}</div>
                                 <div>Oleh: {item.submittedByName || "-"}</div>
-                                <div>Tgl Serah: {formatWibDate(item.submittedAt)}</div>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="space-y-1">
+                              <Badge
+                                variant="outline"
+                                className="bg-sky-50 text-sky-700 border-sky-200 gap-1"
+                              >
+                                <PackageCheck className="w-3 h-3" />
+                                Diberikan ke CE
+                              </Badge>
+                              <div className="text-[11px] text-muted-foreground leading-snug">
+                                <div>Tgl: {formatWibDate(item.submittedAt || item.createdAt)}</div>
+                                <div>Oleh: {item.submittedByName || "-"}</div>
                                 {item.handoverNote && (
                                   <div className="italic text-slate-600 mt-0.5">
                                     &ldquo;{item.handoverNote}&rdquo;
@@ -950,32 +985,33 @@ export default function LabTestPage() {
                                 )}
                               </div>
                             </div>
-                          ) : item.resultStatus === "RETEST" ? (
-                            <div className="space-y-1">
+                          )}
+                        </TableCell>
+
+                        <TableCell className="text-sm text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                          {item.recipient || <span className="text-slate-400">-</span>}
+                        </TableCell>
+
+                        <TableCell className="min-w-[155px] whitespace-nowrap">
+                          {item.labSubmittedAt ? (
+                            <div className="space-y-0.5">
                               <Badge
                                 variant="outline"
-                                className="bg-orange-50 text-orange-700 border-orange-200 gap-1"
+                                className="bg-blue-50 text-blue-700 border-blue-200 font-mono text-[11px]"
                               >
-                                <Clock className="w-3 h-3" />
-                                Perlu Serah Retest
+                                {formatWibDate(item.labSubmittedAt)}
                               </Badge>
                               <div className="text-[11px] text-muted-foreground">
-                                Menunggu sampel ulang dari Team Bottom
+                                Lab: {item.labSubmittedByName || "-"}
                               </div>
                             </div>
                           ) : (
-                            <div className="space-y-1">
-                              <Badge
-                                variant="outline"
-                                className="bg-amber-50 text-amber-700 border-amber-200 gap-1"
-                              >
-                                <Clock className="w-3 h-3" />
-                                Belum Diserahkan
-                              </Badge>
-                              <div className="text-[11px] text-muted-foreground">
-                                Dibuat: {formatWibDateTime(item.createdAt)}
-                              </div>
-                            </div>
+                            <Badge
+                              variant="outline"
+                              className="bg-amber-50 text-amber-700 border-amber-200 text-[11px]"
+                            >
+                              Belum Masuk Lab
+                            </Badge>
                           )}
                         </TableCell>
 
@@ -1033,21 +1069,39 @@ export default function LabTestPage() {
                               </div>
                             </div>
                           ) : item.resultStatus === "ON_TEST" ? (
-                            <Badge
-                              variant="outline"
-                              className="bg-indigo-50 text-indigo-700 border-indigo-200 gap-1"
-                            >
-                              <FlaskConical className="w-3 h-3" />
-                              Menunggu Hasil Lab
-                            </Badge>
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Badge
+                                  variant="outline"
+                                  className="bg-indigo-50 text-indigo-700 border-indigo-200 gap-1"
+                                >
+                                  <FlaskConical className="w-3 h-3" />
+                                  On Test (Di Lab)
+                                </Badge>
+                                {item.hasRevisedResult && (
+                                  <Badge
+                                    variant="outline"
+                                    className="bg-amber-50 text-amber-800 border-amber-300 text-[10px] gap-1"
+                                  >
+                                    <AlertTriangle className="w-3 h-3" />
+                                    Pernah Direvisi
+                                  </Badge>
+                                )}
+                              </div>
+                              {item.resultNote && (
+                                <p className="text-xs text-slate-700 bg-slate-50 p-1.5 rounded border">
+                                  Note: {item.resultNote}
+                                </p>
+                              )}
+                            </div>
                           ) : (
-                            <span className="text-xs text-slate-400">Menunggu penyerahan</span>
+                            <span className="text-xs text-slate-400">Menunggu CE serah ke Lab</span>
                           )}
                         </TableCell>
 
                         <TableCell className="text-right whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1.5">
-                            {/* Team Bottom Handover / Retest Handover Button */}
+                            {/* Development Retest Handover to CE Button */}
                             {canManage && isEligibleForHandover && (
                               <Button
                                 size="sm"
@@ -1056,27 +1110,29 @@ export default function LabTestPage() {
                                 className="h-8 gap-1 text-xs border-blue-300 text-blue-700 hover:bg-blue-50"
                               >
                                 <Send className="w-3.5 h-3.5" />
-                                {item.resultStatus === "RETEST"
-                                  ? "Serahkan Retest"
-                                  : "Serahkan ke Lab"}
+                                Serahkan Retest
                               </Button>
                             )}
 
-                            {/* Lab QC Pass / Retest / Revise Button */}
-                            {canUpdateResult && item.handoverStatus === "SUBMITTED" && (
+                            {/* Akun Lab: Set/Edit Lab Date & Result */}
+                            {canUpdateResult && (
                               <Button
                                 size="sm"
                                 onClick={() => openResultModal(item)}
                                 className={`h-8 gap-1 text-xs text-white ${
                                   item.resultStatus === "PASS" || item.resultStatus === "RETEST"
                                     ? "bg-amber-600 hover:bg-amber-700"
-                                    : "bg-emerald-600 hover:bg-emerald-700"
+                                    : item.resultStatus === "ON_TEST"
+                                      ? "bg-emerald-600 hover:bg-emerald-700"
+                                      : "bg-blue-600 hover:bg-blue-700"
                                 }`}
                               >
                                 <CheckCircle2 className="w-3.5 h-3.5" />
                                 {item.resultStatus === "PASS" || item.resultStatus === "RETEST"
-                                  ? "Revisi Hasil"
-                                  : "Input Hasil"}
+                                  ? "Revisi Lab / Hasil"
+                                  : item.resultStatus === "ON_TEST"
+                                    ? "Input Hasil"
+                                    : "Tgl ke Lab / Hasil"}
                               </Button>
                             )}
 
@@ -1153,11 +1209,12 @@ export default function LabTestPage() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="ALL">Semua Aktivitas</SelectItem>
-                <SelectItem value="CREATED">Dibuat</SelectItem>
-                <SelectItem value="HANDED_OVER">Diserahkan ke Lab</SelectItem>
+                <SelectItem value="CREATED">Diberikan ke CE</SelectItem>
+                <SelectItem value="HANDED_OVER">Retest ke CE</SelectItem>
+                <SelectItem value="SUBMITTED_TO_LAB">Diserahkan ke Lab</SelectItem>
                 <SelectItem value="RESULT_PASS">Hasil PASS</SelectItem>
                 <SelectItem value="RESULT_RETEST">Hasil RETEST</SelectItem>
-                <SelectItem value="RESULT_REVISED">Revisi Hasil / Note</SelectItem>
+                <SelectItem value="RESULT_REVISED">Revisi Lab / Hasil</SelectItem>
                 <SelectItem value="INFO_UPDATED">Edit Data Item</SelectItem>
               </SelectContent>
             </Select>
@@ -1295,18 +1352,59 @@ export default function LabTestPage() {
 
       {/* DIALOG 1: CREATE LAB TEST */}
       <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <FlaskConical className="w-5 h-5 text-indigo-600" />
               Tambah Data Lab Test Baru
             </DialogTitle>
             <DialogDescription>
-              Input Model, Stage, dan Size. Stage MST &amp; FSR dibatasi 1 size; stage EXTREME &amp; OTHER (Special Case) bisa 1 atau beberapa size sekaligus.
+              Catat tanggal pemberian sampel dari Development ke pihak CE beserta Model, Stage, dan Size/Qty. Pihak Lab akan menginput tanggal masuk Lab dan hasil tesnya.
             </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handleCreateSubmit} className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label
+                  htmlFor="create-handover-date"
+                  className="text-sm font-semibold text-slate-700 dark:text-slate-300"
+                >
+                  Tanggal Diberikan (ke CE)
+                </Label>
+                <Input
+                  id="create-handover-date"
+                  type="date"
+                  value={createHandoverDate}
+                  onChange={(e) => setCreateHandoverDate(e.target.value)}
+                  className="h-10 bg-white dark:bg-gray-800"
+                  required
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label
+                  htmlFor="create-recipient"
+                  className="text-sm font-semibold text-slate-700 dark:text-slate-300"
+                >
+                  Penerima (Pihak CE)
+                </Label>
+                <Input
+                  id="create-recipient"
+                  list="lab-recipient-suggestions"
+                  placeholder="Contoh: Pak Rohmani..."
+                  value={createRecipient}
+                  onChange={(e) => setCreateRecipient(e.target.value)}
+                  className="h-10 bg-white dark:bg-gray-800"
+                />
+                <datalist id="lab-recipient-suggestions">
+                  {recipientSuggestions.map((r) => (
+                    <option key={r} value={r} />
+                  ))}
+                </datalist>
+              </div>
+            </div>
+
             <div className="space-y-1.5">
               <Label htmlFor="lab-model">Model Sepatu</Label>
               <Input
@@ -1438,47 +1536,11 @@ export default function LabTestPage() {
               )}
             </div>
 
-            <div className="flex items-start space-x-2.5 p-3 rounded-md border bg-slate-50/70">
-              <Checkbox
-                id="handover-now"
-                checked={createHandoverNow}
-                onCheckedChange={(checked) => setCreateHandoverNow(Boolean(checked))}
-                className="mt-0.5"
-              />
-              <label htmlFor="handover-now" className="text-xs leading-relaxed cursor-pointer">
-                <span className="font-semibold text-slate-900 block">
-                  Langsung tandai &ldquo;Sudah Diserahkan ke Lab&rdquo; sekarang
-                </span>
-                <span className="text-muted-foreground">
-                  Centang jika Team Bottom sudah memberikan sampel outsole ke tim Lab (bisa pilih tanggal penyerahan).
-                </span>
-              </label>
-            </div>
-
-            {createHandoverNow && (
-              <div className="space-y-1.5 p-3 rounded-md border border-blue-200 bg-blue-50/50">
-                <Label htmlFor="create-handover-date" className="text-xs font-semibold text-blue-950">
-                  Tanggal Penyerahan ke Lab
-                </Label>
-                <Input
-                  id="create-handover-date"
-                  type="date"
-                  value={createHandoverDate}
-                  onChange={(e) => setCreateHandoverDate(e.target.value)}
-                  className="bg-white"
-                  required
-                />
-                <p className="text-[11px] text-blue-800">
-                  Bisa disesuaikan jika penyerahan dilakukan di hari sebelumnya. Waktu input server tetap tercatat di Audit History.
-                </p>
-              </div>
-            )}
-
             <div className="space-y-1.5">
-              <Label htmlFor="create-note">Catatan Awal / Penyerahan (Opsional)</Label>
+              <Label htmlFor="create-note">Catatan (Opsional)</Label>
               <Textarea
                 id="create-note"
-                placeholder="Contoh: Diserahkan 2 pasang ke tim Lab QC..."
+                placeholder="Contoh: Diserahkan ke CE untuk diproses ke Lab..."
                 value={createNote}
                 onChange={(e) => setCreateNote(e.target.value)}
                 rows={2}
@@ -1518,18 +1580,17 @@ export default function LabTestPage() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Send className="w-5 h-5 text-blue-600" />
-              Konfirmasi Penyerahan Outsole ke Lab
+              Serahkan Sampel Retest ke Pihak CE
             </DialogTitle>
             <DialogDescription>
-              Anda dapat menyesuaikan tanggal penyerahan aktual; waktu penginputan tetap dicatat dari jam server.
+              Catat tanggal penyerahan ulang sampel pengganti dari Development ke pihak CE untuk proses retest berikutnya.
             </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handleConfirmHandover} className="space-y-4">
             <div className="max-h-44 overflow-y-auto rounded-md border bg-slate-50 p-2.5 space-y-1.5">
               {handoverTargets.map((item) => {
-                const nextRound =
-                  item.resultStatus === "RETEST" ? item.currentRound + 1 : item.currentRound
+                const nextRound = item.currentRound + 1
                 return (
                   <div
                     key={item.id}
@@ -1550,24 +1611,38 @@ export default function LabTestPage() {
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="handover-date">Tanggal Penyerahan</Label>
+              <Label htmlFor="handover-date" className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                Tanggal Diberikan ke CE
+              </Label>
               <Input
                 id="handover-date"
                 type="date"
                 value={handoverDate}
                 onChange={(e) => setHandoverDate(e.target.value)}
+                className="h-10 bg-white dark:bg-gray-800"
                 required
               />
-              <p className="text-[11px] text-muted-foreground">
-                Default hari ini. Ubah jika outsole sudah diserahkan ke Lab pada tanggal sebelumnya.
-              </p>
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="handover-note">Catatan Penyerahan (Opsional)</Label>
+              <Label htmlFor="handover-recipient" className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                Penerima (Pihak CE)
+              </Label>
+              <Input
+                id="handover-recipient"
+                list="lab-recipient-suggestions"
+                placeholder="Nama penerima pihak CE..."
+                value={handoverRecipient}
+                onChange={(e) => setHandoverRecipient(e.target.value)}
+                className="h-10 bg-white dark:bg-gray-800"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="handover-note">Catatan (Opsional)</Label>
               <Textarea
                 id="handover-note"
-                placeholder="Misal: Diserahkan ke ruang Lab Lt. 2..."
+                placeholder="Misal: Sampel perbaikan diserahkan ke CE..."
                 value={handoverNote}
                 onChange={(e) => setHandoverNote(e.target.value)}
                 rows={3}
@@ -1589,7 +1664,7 @@ export default function LabTestPage() {
                 className="bg-blue-600 hover:bg-blue-700 text-white"
               >
                 {isPending && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}
-                Konfirmasi Sudah Diserahkan
+                Konfirmasi Serah Retest
               </Button>
             </DialogFooter>
           </form>
@@ -1603,17 +1678,19 @@ export default function LabTestPage() {
           if (!open) setResultTarget(null)
         }}
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <ShieldCheck className="w-5 h-5 text-emerald-600" />
               {resultTarget &&
-              (resultTarget.resultStatus === "PASS" || resultTarget.resultStatus === "RETEST")
-                ? "Revisi Hasil Lab Test"
-                : "Input Hasil Lab Test"}
+              (resultTarget.resultStatus === "PASS" ||
+                resultTarget.resultStatus === "RETEST" ||
+                Boolean(resultTarget.labSubmittedAt))
+                ? "Update / Revisi Tanggal Masuk Lab & Hasil"
+                : "Input Tanggal Diserahkan ke Lab & Hasil"}
             </DialogTitle>
             <DialogDescription>
-              Pilih hasil <strong>PASS</strong> atau <strong>RETEST</strong> dan sertakan catatan agar terdata di audit log.
+              Atur tanggal sampel diserahkan CE ke Lab, pilih status (On Test / Pass / Retest), dan sertakan catatan agar terdata di audit log.
             </DialogDescription>
           </DialogHeader>
 
@@ -1632,63 +1709,100 @@ export default function LabTestPage() {
                   <strong>{resultTarget.qty}</strong>
                 </div>
                 <div className="text-muted-foreground">
-                  Diserahkan oleh: {resultTarget.submittedByName || "-"} (Tgl Serah:{" "}
-                  {formatWibDate(resultTarget.submittedAt)})
+                  Diberikan Dev ke CE: {resultTarget.submittedByName || "-"} (Tgl:{" "}
+                  {formatWibDate(resultTarget.submittedAt || resultTarget.createdAt)})
+                </div>
+                <div className="text-muted-foreground">
+                  Penerima (CE): <strong>{resultTarget.recipient || "-"}</strong>
                 </div>
               </div>
 
               {(resultTarget.resultStatus === "PASS" ||
-                resultTarget.resultStatus === "RETEST") && (
+                resultTarget.resultStatus === "RETEST" ||
+                Boolean(resultTarget.labSubmittedAt)) && (
                 <div className="p-2.5 rounded-md border border-amber-300 bg-amber-50 text-amber-900 text-xs flex items-start gap-2">
                   <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                   <span>
-                    <strong>Peringatan Audit:</strong> Data ini sudah pernah dinilai{" "}
-                    <strong>{resultTarget.resultStatus}</strong>. Mengubah hasil atau note akan menambah baris{" "}
-                    <strong>REVISI HASIL</strong> permanen yang memperlihatkan data lama vs baru.
+                    <strong>Peringatan Audit:</strong> Mengubah tanggal masuk Lab atau hasil yang sudah tercatat akan menambah baris{" "}
+                    <strong>REVISI LAB / HASIL</strong> permanen yang memperlihatkan data lama vs baru.
                   </span>
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setResultChoice("PASS")}
-                  className={`p-3 rounded-lg border-2 text-left transition-all flex items-center gap-2 ${
-                    resultChoice === "PASS"
-                      ? "border-emerald-600 bg-emerald-50 text-emerald-900"
-                      : "border-slate-200 hover:border-slate-300"
-                  }`}
+              <div className="space-y-1.5">
+                <Label
+                  htmlFor="lab-submitted-date"
+                  className="text-sm font-semibold text-slate-700 dark:text-slate-300"
                 >
-                  <CheckCircle2
-                    className={`w-5 h-5 ${
-                      resultChoice === "PASS" ? "text-emerald-600" : "text-slate-400"
-                    }`}
-                  />
-                  <div>
-                    <div className="font-bold text-sm">PASS</div>
-                    <div className="text-[11px] text-muted-foreground">Lolos uji lab</div>
-                  </div>
-                </button>
+                  Tanggal Diserahkan ke Lab
+                </Label>
+                <Input
+                  id="lab-submitted-date"
+                  type="date"
+                  value={resultLabDate}
+                  onChange={(e) => setResultLabDate(e.target.value)}
+                  className="h-10 bg-white dark:bg-gray-800"
+                  required
+                />
+              </div>
 
-                <button
-                  type="button"
-                  onClick={() => setResultChoice("RETEST")}
-                  className={`p-3 rounded-lg border-2 text-left transition-all flex items-center gap-2 ${
-                    resultChoice === "RETEST"
-                      ? "border-rose-600 bg-rose-50 text-rose-900"
-                      : "border-slate-200 hover:border-slate-300"
-                  }`}
-                >
-                  <RotateCcw
-                    className={`w-5 h-5 ${
-                      resultChoice === "RETEST" ? "text-rose-600" : "text-slate-400"
+              <div className="space-y-1.5">
+                <Label>Status / Hasil Lab</Label>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setResultChoice("ON_TEST")}
+                    className={`p-2.5 rounded-lg border-2 text-left transition-all flex flex-col gap-1 ${
+                      resultChoice === "ON_TEST"
+                        ? "border-blue-600 bg-blue-50 text-blue-900"
+                        : "border-slate-200 hover:border-slate-300"
                     }`}
-                  />
-                  <div>
-                    <div className="font-bold text-sm">RETEST</div>
-                    <div className="text-[11px] text-muted-foreground">Perlu tes ulang</div>
-                  </div>
-                </button>
+                  >
+                    <FlaskConical
+                      className={`w-4 h-4 ${
+                        resultChoice === "ON_TEST" ? "text-blue-600" : "text-slate-400"
+                      }`}
+                    />
+                    <div className="font-bold text-xs">ON TEST</div>
+                    <div className="text-[10px] text-muted-foreground leading-tight">Masuk Lab</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setResultChoice("PASS")}
+                    className={`p-2.5 rounded-lg border-2 text-left transition-all flex flex-col gap-1 ${
+                      resultChoice === "PASS"
+                        ? "border-emerald-600 bg-emerald-50 text-emerald-900"
+                        : "border-slate-200 hover:border-slate-300"
+                    }`}
+                  >
+                    <CheckCircle2
+                      className={`w-4 h-4 ${
+                        resultChoice === "PASS" ? "text-emerald-600" : "text-slate-400"
+                      }`}
+                    />
+                    <div className="font-bold text-xs">PASS</div>
+                    <div className="text-[10px] text-muted-foreground leading-tight">Lolos uji</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setResultChoice("RETEST")}
+                    className={`p-2.5 rounded-lg border-2 text-left transition-all flex flex-col gap-1 ${
+                      resultChoice === "RETEST"
+                        ? "border-rose-600 bg-rose-50 text-rose-900"
+                        : "border-slate-200 hover:border-slate-300"
+                    }`}
+                  >
+                    <RotateCcw
+                      className={`w-4 h-4 ${
+                        resultChoice === "RETEST" ? "text-rose-600" : "text-slate-400"
+                      }`}
+                    />
+                    <div className="font-bold text-xs">RETEST</div>
+                    <div className="text-[10px] text-muted-foreground leading-tight">Tes ulang</div>
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-1.5">
@@ -1696,7 +1810,8 @@ export default function LabTestPage() {
                   Catatan / Note Lab{" "}
                   {(resultChoice === "RETEST" ||
                     resultTarget.resultStatus === "PASS" ||
-                    resultTarget.resultStatus === "RETEST") && (
+                    resultTarget.resultStatus === "RETEST" ||
+                    Boolean(resultTarget.labSubmittedAt)) && (
                     <span className="text-rose-600">* (Wajib diisi)</span>
                   )}
                 </Label>
@@ -1705,7 +1820,7 @@ export default function LabTestPage() {
                   placeholder={
                     resultChoice === "RETEST"
                       ? "Tuliskan detail alasan retest, misal: Bonding peel strength di area toe di bawah standar..."
-                      : "Catatan hasil lab (opsional untuk PASS baru, wajib jika revisi)..."
+                      : "Catatan masuk Lab / hasil tes (wajib diisi jika RETEST atau revisi)..."
                   }
                   value={resultNoteInput}
                   onChange={(e) => setResultNoteInput(e.target.value)}
@@ -1733,11 +1848,13 @@ export default function LabTestPage() {
                   className={
                     resultChoice === "PASS"
                       ? "bg-emerald-600 hover:bg-emerald-700 text-white"
-                      : "bg-rose-600 hover:bg-rose-700 text-white"
+                      : resultChoice === "RETEST"
+                        ? "bg-rose-600 hover:bg-rose-700 text-white"
+                        : "bg-blue-600 hover:bg-blue-700 text-white"
                   }
                 >
                   {isPending && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}
-                  Simpan Hasil ({resultChoice})
+                  Simpan ({resultChoice === "ON_TEST" ? "Masuk Lab" : resultChoice})
                 </Button>
               </DialogFooter>
             </form>
@@ -1931,18 +2048,33 @@ export default function LabTestPage() {
               </div>
             </div>
 
-            {editTarget?.handoverStatus === "SUBMITTED" && (
-              <div className="space-y-1.5">
-                <Label htmlFor="edit-handover-date">Tanggal Penyerahan</Label>
-                <Input
-                  id="edit-handover-date"
-                  type="date"
-                  value={editHandoverDate}
-                  onChange={(e) => setEditHandoverDate(e.target.value)}
-                  required
-                />
-              </div>
-            )}
+            <div className="space-y-1.5">
+              <Label htmlFor="edit-recipient" className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                Penerima (Pihak CE)
+              </Label>
+              <Input
+                id="edit-recipient"
+                list="lab-recipient-suggestions"
+                placeholder="Nama penerima pihak CE..."
+                value={editRecipient}
+                onChange={(e) => setEditRecipient(e.target.value)}
+                className="h-10 bg-white dark:bg-gray-800"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="edit-handover-date" className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                Tanggal Diberikan ke CE
+              </Label>
+              <Input
+                id="edit-handover-date"
+                type="date"
+                value={editHandoverDate}
+                onChange={(e) => setEditHandoverDate(e.target.value)}
+                className="h-10 bg-white dark:bg-gray-800"
+                required
+              />
+            </div>
 
             <DialogFooter>
               <Button
