@@ -768,8 +768,9 @@ export async function handoverToLabAction(input: {
 
 export async function updateLabTestResultAction(input: {
   labTestId: string
-  labSubmittedDate: string
   result: "ON_TEST" | "PASS" | "RETEST"
+  labSubmittedDate?: string
+  resultDate?: string
   note?: string
 }) {
   try {
@@ -788,17 +789,6 @@ export async function updateLabTestResultAction(input: {
       return { success: false, message: "Status Lab hanya boleh ON_TEST, PASS, atau RETEST." }
     }
 
-    const cleanLabDate = (input.labSubmittedDate || "").trim()
-    if (!cleanLabDate) {
-      return { success: false, message: "Tanggal diserahkan ke Lab wajib diisi." }
-    }
-
-    const now = new Date()
-    const resolvedLabDate = resolveHandoverDate(cleanLabDate, now)
-    if (resolvedLabDate.error) {
-      return { success: false, message: resolvedLabDate.error }
-    }
-
     const labTest = await prisma.labTest.findUnique({
       where: { id: input.labTestId },
     })
@@ -807,23 +797,60 @@ export async function updateLabTestResultAction(input: {
       return { success: false, message: "Data Lab Test tidak ditemukan." }
     }
 
-    const trimmedNote = (input.note || "").trim()
+    const now = new Date()
     const existingLabDateStr = labTest.labSubmittedAt ? toWibYyyyMmDd(labTest.labSubmittedAt) : ""
-    const labDateChanged = Boolean(existingLabDateStr) && existingLabDateStr !== cleanLabDate
-    const hadFinalResult = labTest.resultStatus === "PASS" || labTest.resultStatus === "RETEST"
+    const effectiveLabDateStr = (input.labSubmittedDate || "").trim() || existingLabDateStr
+    if (!effectiveLabDateStr) {
+      return { success: false, message: "Tanggal masuk Lab wajib diisi." }
+    }
 
+    const resolvedLabDate = resolveHandoverDate(effectiveLabDateStr, now)
+    if (resolvedLabDate.error) {
+      return { success: false, message: resolvedLabDate.error }
+    }
+
+    const labDateChanged = Boolean(existingLabDateStr) && existingLabDateStr !== effectiveLabDateStr
+    const shouldUpdateLabSubmit = !labTest.labSubmittedAt || labDateChanged
+
+    const isFinalResult = input.result === "PASS" || input.result === "RETEST"
+    const existingResultDateStr = labTest.resultAt ? toWibYyyyMmDd(labTest.resultAt) : ""
+    let cleanResultDate = ""
+    let resultDateChanged = false
+    let finalResultAt: Date | null = null
+    let resolvedResultDateFormatted = ""
+
+    if (isFinalResult) {
+      cleanResultDate = (input.resultDate || "").trim()
+      if (!cleanResultDate) {
+        return {
+          success: false,
+          message: `Tanggal keluar hasil (${input.result}) wajib diisi.`,
+        }
+      }
+      const resolvedResultDate = resolveHandoverDate(cleanResultDate, now)
+      if (resolvedResultDate.error) {
+        return { success: false, message: resolvedResultDate.error }
+      }
+      resultDateChanged = Boolean(existingResultDateStr) && existingResultDateStr !== cleanResultDate
+      finalResultAt = !resultDateChanged && labTest.resultAt ? labTest.resultAt : resolvedResultDate.date
+      resolvedResultDateFormatted = resolvedResultDate.formattedDate
+    }
+
+    const trimmedNote = (input.note || "").trim()
     if (
-      existingLabDateStr === cleanLabDate &&
+      existingLabDateStr === effectiveLabDateStr &&
+      (!isFinalResult ? !labTest.resultAt : existingResultDateStr === cleanResultDate) &&
       labTest.resultStatus === input.result &&
       (labTest.resultNote || "") === trimmedNote
     ) {
       return {
         success: false,
-        message: "Tidak ada perubahan tanggal masuk Lab, status, maupun catatan untuk disimpan.",
+        message: "Tidak ada perubahan status, tanggal, maupun catatan untuk disimpan.",
       }
     }
 
-    const isRevision = hadFinalResult || labDateChanged
+    const hadFinalResult = labTest.resultStatus === "PASS" || labTest.resultStatus === "RETEST"
+    const isRevision = hadFinalResult || labDateChanged || resultDateChanged
 
     if (input.result === "RETEST" && !trimmedNote) {
       return {
@@ -835,7 +862,7 @@ export async function updateLabTestResultAction(input: {
     if (isRevision && !trimmedNote) {
       return {
         success: false,
-        message: "Catatan (Note) wajib diisi saat merevisi tanggal masuk Lab atau hasil tes demi jejak audit.",
+        message: "Catatan (Note) wajib diisi saat merevisi tanggal atau hasil tes demi jejak audit.",
       }
     }
 
@@ -849,32 +876,57 @@ export async function updateLabTestResultAction(input: {
           : "RESULT_RETEST"
 
     const oldLabDateLabel = labTest.labSubmittedAt ? formatWibDateOnly(labTest.labSubmittedAt) : null
-    const historyPreviousNote = labDateChanged && oldLabDateLabel
-      ? labTest.resultNote
-        ? `[Tgl ke Lab: ${oldLabDateLabel}] ${labTest.resultNote}`
-        : `[Tgl ke Lab: ${oldLabDateLabel}]`
-      : labTest.resultNote
-    const historyNewNote = labDateChanged
-      ? `[Tgl ke Lab: ${oldLabDateLabel} → ${resolvedLabDate.formattedDate}] ${trimmedNote}`.trim()
-      : !existingLabDateStr
-        ? trimmedNote
-          ? `[Tgl ke Lab: ${resolvedLabDate.formattedDate}] ${trimmedNote}`
-          : `[Tgl ke Lab: ${resolvedLabDate.formattedDate}]`
-        : trimmedNote || null
+    const oldResultDateLabel = labTest.resultAt ? formatWibDateOnly(labTest.resultAt) : null
 
-    const isFinalResult = input.result === "PASS" || input.result === "RETEST"
+    const prevTags: string[] = []
+    if (labDateChanged && oldLabDateLabel) {
+      prevTags.push(`[Tgl Masuk Lab: ${oldLabDateLabel}]`)
+    }
+    if (resultDateChanged && oldResultDateLabel) {
+      prevTags.push(`[Tgl Hasil: ${oldResultDateLabel}]`)
+    }
+    const historyPreviousNote =
+      prevTags.length > 0
+        ? labTest.resultNote
+          ? `${prevTags.join(" ")} ${labTest.resultNote}`
+          : prevTags.join(" ")
+        : labTest.resultNote
+
+    const newTags: string[] = []
+    if (labDateChanged && oldLabDateLabel) {
+      newTags.push(`[Tgl Masuk Lab: ${oldLabDateLabel} → ${resolvedLabDate.formattedDate}]`)
+    } else if (!existingLabDateStr) {
+      newTags.push(`[Tgl Masuk Lab: ${resolvedLabDate.formattedDate}]`)
+    }
+    if (isFinalResult) {
+      if (resultDateChanged && oldResultDateLabel) {
+        newTags.push(`[Tgl Hasil: ${oldResultDateLabel} → ${resolvedResultDateFormatted}]`)
+      } else {
+        newTags.push(`[Tgl Hasil: ${resolvedResultDateFormatted}]`)
+      }
+    }
+    const historyNewNote =
+      newTags.length > 0
+        ? trimmedNote
+          ? `${newTags.join(" ")} ${trimmedNote}`
+          : newTags.join(" ")
+        : trimmedNote || null
 
     await prisma.$transaction(async (tx) => {
       await tx.labTest.update({
         where: { id: labTest.id },
         data: {
           handoverStatus: "AT_LAB",
-          labSubmittedAt: resolvedLabDate.date,
-          labSubmittedById: user.id,
-          labSubmittedByName: user.name,
+          ...(shouldUpdateLabSubmit
+            ? {
+                labSubmittedAt: resolvedLabDate.date,
+                labSubmittedById: user.id,
+                labSubmittedByName: user.name,
+              }
+            : {}),
           resultStatus: input.result,
           resultNote: trimmedNote || null,
-          resultAt: isFinalResult ? now : null,
+          resultAt: finalResultAt,
           resultById: isFinalResult ? user.id : null,
           resultByName: isFinalResult ? user.name : null,
         },
@@ -904,7 +956,7 @@ export async function updateLabTestResultAction(input: {
       message: isRevision
         ? `Revisi data Lab (${input.result}) tercatat di audit log.`
         : input.result === "ON_TEST"
-          ? "Tanggal diserahkan ke Lab berhasil dicatat (On Test)."
+          ? "Tanggal masuk Lab berhasil dicatat (On Test)."
           : `Hasil Lab (${input.result}) berhasil disimpan.`,
     }
   } catch (error) {

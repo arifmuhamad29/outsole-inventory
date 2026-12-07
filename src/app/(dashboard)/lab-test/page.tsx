@@ -197,7 +197,9 @@ function getStatusDisplay(status: string | null | undefined): string {
 
 function stripLabDatePrefix(note: string | null | undefined): string {
   if (!note) return ""
-  return note.replace(/^\[Tgl ke Lab:[^\]]+\]\s*/i, "").trim()
+  return note
+    .replace(/^(?:\[(?:Tgl ke Lab|Tgl Masuk Lab|Tgl Hasil):[^\]]+\]\s*)+/i, "")
+    .trim()
 }
 
 function getPreviousRoundSummary(item: LabTestRecord): {
@@ -274,6 +276,8 @@ export default function LabTestPage() {
   // Update / Revise Result Dialog State (Lab Account)
   const [resultTarget, setResultTarget] = useState<LabTestRecord | null>(null)
   const [resultLabDate, setResultLabDate] = useState(getTodayWibInputValue)
+  const [resultDate, setResultDate] = useState(getTodayWibInputValue)
+  const [showEditLabDateInResult, setShowEditLabDateInResult] = useState(false)
   const [resultChoice, setResultChoice] = useState<"ON_TEST" | "PASS" | "RETEST">("ON_TEST")
   const [resultNoteInput, setResultNoteInput] = useState("")
 
@@ -632,7 +636,11 @@ export default function LabTestPage() {
     setResultLabDate(
       item.labSubmittedAt ? toWibInputDate(item.labSubmittedAt) : getTodayWibInputValue()
     )
-    if (item.resultStatus === "PASS") {
+    setResultDate(
+      item.resultAt ? toWibInputDate(item.resultAt) : getTodayWibInputValue()
+    )
+    setShowEditLabDateInResult(false)
+    if (item.resultStatus === "PASS" || item.resultStatus === "ON_TEST") {
       setResultChoice("PASS")
     } else if (item.resultStatus === "RETEST") {
       setResultChoice("RETEST")
@@ -649,8 +657,9 @@ export default function LabTestPage() {
     startTransition(async () => {
       const res = await updateLabTestResultAction({
         labTestId: resultTarget.id,
-        labSubmittedDate: resultLabDate,
         result: resultChoice,
+        labSubmittedDate: resultLabDate,
+        resultDate: resultChoice === "ON_TEST" ? undefined : resultDate,
         note: resultNoteInput,
       })
       if (res.success) {
@@ -746,12 +755,12 @@ export default function LabTestPage() {
         "Penerima (CE)": item.recipient || "-",
         "Tgl Diberikan ke CE (WIB)": formatWibDate(item.submittedAt || item.createdAt),
         "Catatan ke CE": item.handoverNote || "-",
-        "Tgl Diserahkan ke Lab (WIB)": formatWibDate(item.labSubmittedAt),
+        "Tgl Masuk Lab (WIB)": formatWibDate(item.labSubmittedAt),
         "Dicatat Masuk Lab Oleh": item.labSubmittedByName || "-",
         "Hasil Lab": getStatusDisplay(item.resultStatus),
-        "Catatan Hasil Lab (Note)": item.resultNote || "-",
+        "Tgl Keluar Hasil (WIB)": formatWibDate(item.resultAt),
         "Diperiksa Oleh (Lab)": item.resultByName || "-",
-        "Waktu Hasil Lab (WIB)": formatWibDateTime(item.resultAt),
+        "Catatan Hasil Lab (Note)": item.resultNote || "-",
         "Pernah Direvisi": item.hasRevisedResult ? "Ya" : "Tidak",
       }
     })
@@ -1280,8 +1289,16 @@ export default function LabTestPage() {
                                     {item.resultNote}
                                   </p>
                                 )}
-                                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                  {item.resultByName || "-"} &bull; {formatWibDateTimeShort(item.resultAt)}
+                                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                  <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
+                                  <span>
+                                    Tgl Hasil:{" "}
+                                    <strong className="text-slate-700 dark:text-slate-200">
+                                      {formatWibDate(item.resultAt)}
+                                    </strong>
+                                  </span>
+                                  <span>&bull;</span>
+                                  <span>Oleh {item.resultByName || "-"}</span>
                                 </div>
                               </div>
                             ) : item.resultStatus === "RETEST" ? (
@@ -1308,8 +1325,16 @@ export default function LabTestPage() {
                                     {item.resultNote}
                                   </p>
                                 )}
-                                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                  {item.resultByName || "-"} &bull; {formatWibDateTimeShort(item.resultAt)}
+                                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                  <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
+                                  <span>
+                                    Tgl Hasil:{" "}
+                                    <strong className="text-slate-700 dark:text-slate-200">
+                                      {formatWibDate(item.resultAt)}
+                                    </strong>
+                                  </span>
+                                  <span>&bull;</span>
+                                  <span>Oleh {item.resultByName || "-"}</span>
                                 </div>
                               </div>
                             ) : item.resultStatus === "ON_TEST" ? (
@@ -2128,193 +2153,295 @@ export default function LabTestPage() {
               <ShieldCheck className="w-5 h-5 text-emerald-600" />
               {resultTarget &&
               (resultTarget.resultStatus === "PASS" ||
-                resultTarget.resultStatus === "RETEST" ||
-                Boolean(resultTarget.labSubmittedAt))
-                ? "Update / Revisi Tanggal Masuk Lab & Hasil"
-                : "Input Tanggal Diserahkan ke Lab & Hasil"}
+                resultTarget.resultStatus === "RETEST")
+                ? "Update / Revisi Status & Tanggal Lab"
+                : "Input Status & Tanggal Lab"}
             </DialogTitle>
             <DialogDescription>
-              Atur tanggal sampel diserahkan CE ke Lab, pilih status (On Test / Pass / Retest), dan sertakan catatan agar terdata di audit log.
+              Pilih status terlebih dahulu (On Test / Pass / Retest), lalu isi tanggal sesuai tahapnya agar tercatat jelas di laporan.
             </DialogDescription>
           </DialogHeader>
 
-          {resultTarget && (
-            <form onSubmit={handleConfirmResult} className="space-y-4">
-              <div className="p-3 rounded-md border bg-slate-50 text-xs space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-sm">{resultTarget.model}</span>
-                  <Badge variant="outline" className="font-mono">
-                    {getRoundLabel(resultTarget.currentRound)}
-                  </Badge>
-                </div>
-                <div className="text-muted-foreground">
-                  Stage: <strong>{resultTarget.stage}</strong> • Size:{" "}
-                  <strong>{resultTarget.size}</strong> • Qty:{" "}
-                  <strong>{resultTarget.qty}</strong>
-                </div>
-                <div className="text-muted-foreground">
-                  Diberikan Dev ke CE: {resultTarget.submittedByName || "-"} (Tgl:{" "}
-                  {formatWibDate(resultTarget.submittedAt || resultTarget.createdAt)})
-                </div>
-                <div className="text-muted-foreground">
-                  Penerima (CE): <strong>{resultTarget.recipient || "-"}</strong>
-                </div>
-                {(() => {
-                  const prev = getPreviousRoundSummary(resultTarget)
-                  if (!prev) return null
-                  return (
-                    <div className="text-rose-700 bg-rose-50 border border-rose-200 rounded px-2 py-1 mt-1">
-                      <strong>
-                        Catatan Retest sebelumnya ({getRoundLabel(prev.round)}):
-                      </strong>{" "}
-                      {prev.retestNote ? `"${prev.retestNote}"` : "-"}
-                    </div>
-                  )
-                })()}
-              </div>
-
-              {(resultTarget.resultStatus === "PASS" ||
+          {resultTarget &&
+            (() => {
+              const existingLabStr = resultTarget.labSubmittedAt
+                ? toWibInputDate(resultTarget.labSubmittedAt)
+                : ""
+              const existingResStr = resultTarget.resultAt
+                ? toWibInputDate(resultTarget.resultAt)
+                : ""
+              const isLabDateEdited =
+                Boolean(existingLabStr) && resultLabDate !== existingLabStr
+              const isResultDateEdited =
+                Boolean(existingResStr) &&
+                (resultChoice === "PASS" || resultChoice === "RETEST") &&
+                resultDate !== existingResStr
+              const isResultRevision =
+                resultTarget.resultStatus === "PASS" ||
                 resultTarget.resultStatus === "RETEST" ||
-                Boolean(resultTarget.labSubmittedAt)) && (
-                <div className="p-2.5 rounded-md border border-amber-300 bg-amber-50 text-amber-900 text-xs flex items-start gap-2">
-                  <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                  <span>
-                    <strong>Peringatan Audit:</strong> Mengubah tanggal masuk Lab atau hasil yang sudah tercatat akan menambah baris{" "}
-                    <strong>REVISI LAB / HASIL</strong> permanen yang memperlihatkan data lama vs baru.
-                  </span>
-                </div>
-              )}
+                isLabDateEdited ||
+                isResultDateEdited
+              const prev = getPreviousRoundSummary(resultTarget)
 
-              <div className="space-y-1.5">
-                <Label
-                  htmlFor="lab-submitted-date"
-                  className="text-sm font-semibold text-slate-700 dark:text-slate-300"
-                >
-                  Tanggal Diserahkan ke Lab
-                </Label>
-                <Input
-                  id="lab-submitted-date"
-                  type="date"
-                  value={resultLabDate}
-                  onChange={(e) => setResultLabDate(e.target.value)}
-                  className="h-10 bg-white dark:bg-gray-800"
-                  required
-                />
-              </div>
+              return (
+                <form onSubmit={handleConfirmResult} className="space-y-4">
+                  <div className="p-3 rounded-md border bg-slate-50 text-xs space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-sm">{resultTarget.model}</span>
+                      <Badge variant="outline" className="font-mono">
+                        {getRoundLabel(resultTarget.currentRound)}
+                      </Badge>
+                    </div>
+                    <div className="text-muted-foreground">
+                      Stage: <strong>{resultTarget.stage}</strong> &bull; Size:{" "}
+                      <strong>{resultTarget.size}</strong> &bull; Qty:{" "}
+                      <strong>{resultTarget.qty}</strong>
+                    </div>
+                    <div className="text-muted-foreground">
+                      Diberikan Dev ke CE: {resultTarget.submittedByName || "-"} (Tgl:{" "}
+                      {formatWibDate(resultTarget.submittedAt || resultTarget.createdAt)})
+                    </div>
+                    <div className="text-muted-foreground">
+                      Penerima (CE): <strong>{resultTarget.recipient || "-"}</strong>
+                    </div>
+                    {resultTarget.labSubmittedAt && (
+                      <div className="text-muted-foreground">
+                        Tgl Masuk Lab:{" "}
+                        <strong className="text-blue-700">
+                          {formatWibDate(resultTarget.labSubmittedAt)}
+                        </strong>
+                      </div>
+                    )}
+                    {resultTarget.resultAt && (
+                      <div className="text-muted-foreground">
+                        Tgl Keluar Hasil:{" "}
+                        <strong className="text-slate-900">
+                          {formatWibDate(resultTarget.resultAt)}
+                        </strong>
+                      </div>
+                    )}
+                    {prev && (
+                      <div className="text-rose-700 bg-rose-50 border border-rose-200 rounded px-2 py-1 mt-1">
+                        <strong>
+                          Catatan Retest sebelumnya ({getRoundLabel(prev.round)}):
+                        </strong>{" "}
+                        {prev.retestNote ? `"${prev.retestNote}"` : "-"}
+                      </div>
+                    )}
+                  </div>
 
-              <div className="space-y-1.5">
-                <Label>Status / Hasil Lab</Label>
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setResultChoice("ON_TEST")}
-                    className={`p-2.5 rounded-lg border-2 text-left transition-all flex flex-col gap-1 ${
-                      resultChoice === "ON_TEST"
-                        ? "border-blue-600 bg-blue-50 text-blue-900"
-                        : "border-slate-200 hover:border-slate-300"
-                    }`}
-                  >
-                    <FlaskConical
-                      className={`w-4 h-4 ${
-                        resultChoice === "ON_TEST" ? "text-blue-600" : "text-slate-400"
-                      }`}
-                    />
-                    <div className="font-bold text-xs">ON TEST</div>
-                    <div className="text-[10px] text-muted-foreground leading-tight">Masuk Lab</div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setResultChoice("PASS")}
-                    className={`p-2.5 rounded-lg border-2 text-left transition-all flex flex-col gap-1 ${
-                      resultChoice === "PASS"
-                        ? "border-emerald-600 bg-emerald-50 text-emerald-900"
-                        : "border-slate-200 hover:border-slate-300"
-                    }`}
-                  >
-                    <CheckCircle2
-                      className={`w-4 h-4 ${
-                        resultChoice === "PASS" ? "text-emerald-600" : "text-slate-400"
-                      }`}
-                    />
-                    <div className="font-bold text-xs">PASS</div>
-                    <div className="text-[10px] text-muted-foreground leading-tight">Lolos uji</div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setResultChoice("RETEST")}
-                    className={`p-2.5 rounded-lg border-2 text-left transition-all flex flex-col gap-1 ${
-                      resultChoice === "RETEST"
-                        ? "border-rose-600 bg-rose-50 text-rose-900"
-                        : "border-slate-200 hover:border-slate-300"
-                    }`}
-                  >
-                    <RotateCcw
-                      className={`w-4 h-4 ${
-                        resultChoice === "RETEST" ? "text-rose-600" : "text-slate-400"
-                      }`}
-                    />
-                    <div className="font-bold text-xs">RETEST</div>
-                    <div className="text-[10px] text-muted-foreground leading-tight">Tes ulang</div>
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="lab-result-note">
-                  Catatan / Note Lab{" "}
-                  {(resultChoice === "RETEST" ||
-                    resultTarget.resultStatus === "PASS" ||
-                    resultTarget.resultStatus === "RETEST" ||
-                    Boolean(resultTarget.labSubmittedAt)) && (
-                    <span className="text-rose-600">* (Wajib diisi)</span>
+                  {isResultRevision && (
+                    <div className="p-2.5 rounded-md border border-amber-300 bg-amber-50 text-amber-900 text-xs flex items-start gap-2">
+                      <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                      <span>
+                        <strong>Peringatan Audit:</strong> Mengubah tanggal atau hasil yang sudah tercatat akan menambah baris{" "}
+                        <strong>REVISI LAB / HASIL</strong> permanen yang memperlihatkan data lama vs baru.
+                      </span>
+                    </div>
                   )}
-                </Label>
-                <Textarea
-                  id="lab-result-note"
-                  placeholder={
-                    resultChoice === "RETEST"
-                      ? "Tuliskan detail alasan retest, misal: Bonding peel strength di area toe di bawah standar..."
-                      : "Catatan masuk Lab / hasil tes (wajib diisi jika RETEST atau revisi)..."
-                  }
-                  value={resultNoteInput}
-                  onChange={(e) => setResultNoteInput(e.target.value)}
-                  rows={3}
-                  required={
-                    resultChoice === "RETEST" ||
-                    resultTarget.resultStatus === "PASS" ||
-                    resultTarget.resultStatus === "RETEST"
-                  }
-                />
-              </div>
 
-              <DialogFooter>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setResultTarget(null)}
-                  disabled={isPending}
-                >
-                  Batal
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={isPending}
-                  className={
-                    resultChoice === "PASS"
-                      ? "bg-emerald-600 hover:bg-emerald-700 text-white"
-                      : resultChoice === "RETEST"
-                        ? "bg-rose-600 hover:bg-rose-700 text-white"
-                        : "bg-blue-600 hover:bg-blue-700 text-white"
-                  }
-                >
-                  {isPending && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}
-                  Simpan ({resultChoice === "ON_TEST" ? "Masuk Lab" : resultChoice})
-                </Button>
-              </DialogFooter>
-            </form>
-          )}
+                  {/* 1. PILIH STATUS TERLEBIH DAHULU */}
+                  <div className="space-y-1.5">
+                    <Label>1. Status / Hasil Lab</Label>
+                    <div className="grid grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setResultChoice("ON_TEST")}
+                        className={`p-2.5 rounded-lg border-2 text-left transition-all flex flex-col gap-1 ${
+                          resultChoice === "ON_TEST"
+                            ? "border-blue-600 bg-blue-50 text-blue-900"
+                            : "border-slate-200 hover:border-slate-300"
+                        }`}
+                      >
+                        <FlaskConical
+                          className={`w-4 h-4 ${
+                            resultChoice === "ON_TEST" ? "text-blue-600" : "text-slate-400"
+                          }`}
+                        />
+                        <div className="font-bold text-xs">ON TEST</div>
+                        <div className="text-[10px] text-muted-foreground leading-tight">Masuk Lab</div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setResultChoice("PASS")}
+                        className={`p-2.5 rounded-lg border-2 text-left transition-all flex flex-col gap-1 ${
+                          resultChoice === "PASS"
+                            ? "border-emerald-600 bg-emerald-50 text-emerald-900"
+                            : "border-slate-200 hover:border-slate-300"
+                        }`}
+                      >
+                        <CheckCircle2
+                          className={`w-4 h-4 ${
+                            resultChoice === "PASS" ? "text-emerald-600" : "text-slate-400"
+                          }`}
+                        />
+                        <div className="font-bold text-xs">PASS</div>
+                        <div className="text-[10px] text-muted-foreground leading-tight">Lolos uji</div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setResultChoice("RETEST")}
+                        className={`p-2.5 rounded-lg border-2 text-left transition-all flex flex-col gap-1 ${
+                          resultChoice === "RETEST"
+                            ? "border-rose-600 bg-rose-50 text-rose-900"
+                            : "border-slate-200 hover:border-slate-300"
+                        }`}
+                      >
+                        <RotateCcw
+                          className={`w-4 h-4 ${
+                            resultChoice === "RETEST" ? "text-rose-600" : "text-slate-400"
+                          }`}
+                        />
+                        <div className="font-bold text-xs">RETEST</div>
+                        <div className="text-[10px] text-muted-foreground leading-tight">Tes ulang</div>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 2. KOLOM TANGGAL MENYESUAIKAN STATUS */}
+                  {resultChoice === "ON_TEST" ? (
+                    <div className="space-y-1.5">
+                      <Label
+                        htmlFor="lab-submitted-date"
+                        className="text-sm font-semibold text-slate-700 dark:text-slate-300"
+                      >
+                        2. Tanggal Masuk Lab
+                      </Label>
+                      <Input
+                        id="lab-submitted-date"
+                        type="date"
+                        value={resultLabDate}
+                        onChange={(e) => setResultLabDate(e.target.value)}
+                        className="h-10 bg-white dark:bg-gray-800"
+                        required
+                      />
+                      <p className="text-[11px] text-muted-foreground">
+                        Tanggal sampel diserahkan CE ke Lab untuk mulai dites.
+                      </p>
+                    </div>
+                  ) : !resultTarget.labSubmittedAt || showEditLabDateInResult ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <Label
+                          htmlFor="lab-submitted-date"
+                          className="text-sm font-semibold text-slate-700 dark:text-slate-300"
+                        >
+                          2a. Tanggal Masuk Lab
+                        </Label>
+                        <Input
+                          id="lab-submitted-date"
+                          type="date"
+                          value={resultLabDate}
+                          onChange={(e) => setResultLabDate(e.target.value)}
+                          className="h-10 bg-white dark:bg-gray-800"
+                          required
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label
+                          htmlFor="lab-result-date"
+                          className="text-sm font-semibold text-slate-700 dark:text-slate-300"
+                        >
+                          2b. Tanggal Keluar Hasil ({resultChoice})
+                        </Label>
+                        <Input
+                          id="lab-result-date"
+                          type="date"
+                          value={resultDate}
+                          onChange={(e) => setResultDate(e.target.value)}
+                          className="h-10 bg-white dark:bg-gray-800"
+                          required
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <Label
+                        htmlFor="lab-result-date"
+                        className="text-sm font-semibold text-slate-700 dark:text-slate-300"
+                      >
+                        2. Tanggal Keluar Hasil ({resultChoice})
+                      </Label>
+                      <Input
+                        id="lab-result-date"
+                        type="date"
+                        value={resultDate}
+                        onChange={(e) => setResultDate(e.target.value)}
+                        className="h-10 bg-white dark:bg-gray-800"
+                        required
+                      />
+                      <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                        <span>
+                          Tgl Masuk Lab tercatat:{" "}
+                          <strong className="text-slate-700 dark:text-slate-200">
+                            {formatWibDate(resultTarget.labSubmittedAt)}
+                          </strong>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowEditLabDateInResult(true)}
+                          className="text-indigo-600 hover:underline font-medium"
+                        >
+                          Ubah Tgl Masuk Lab
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 3. CATATAN */}
+                  <div className="space-y-1.5">
+                    <Label htmlFor="lab-result-note">
+                      3. Catatan / Note Lab{" "}
+                      {(resultChoice === "RETEST" || isResultRevision) && (
+                        <span className="text-rose-600">* (Wajib diisi)</span>
+                      )}
+                    </Label>
+                    <Textarea
+                      id="lab-result-note"
+                      placeholder={
+                        resultChoice === "RETEST"
+                          ? "Tuliskan detail alasan retest, misal: Bonding peel strength di area toe di bawah standar..."
+                          : resultChoice === "ON_TEST"
+                            ? "Catatan opsional saat sampel masuk ke Lab..."
+                            : "Catatan hasil tes (wajib diisi jika melakukan revisi)..."
+                      }
+                      value={resultNoteInput}
+                      onChange={(e) => setResultNoteInput(e.target.value)}
+                      rows={3}
+                      required={resultChoice === "RETEST" || isResultRevision}
+                    />
+                  </div>
+
+                  <DialogFooter>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setResultTarget(null)}
+                      disabled={isPending}
+                    >
+                      Batal
+                    </Button>
+                    <Button
+                      type="submit"
+                      disabled={isPending}
+                      className={
+                        resultChoice === "PASS"
+                          ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                          : resultChoice === "RETEST"
+                            ? "bg-rose-600 hover:bg-rose-700 text-white"
+                            : "bg-blue-600 hover:bg-blue-700 text-white"
+                      }
+                    >
+                      {isPending && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}
+                      Simpan ({resultChoice === "ON_TEST" ? "Masuk Lab" : resultChoice})
+                    </Button>
+                  </DialogFooter>
+                </form>
+              )
+            })()}
         </DialogContent>
       </Dialog>
 
