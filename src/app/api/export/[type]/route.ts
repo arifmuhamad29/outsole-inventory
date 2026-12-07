@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { requirePermission } from "@/lib/auth-guard"
 import prisma from "@/lib/prisma"
 
 export async function GET(req: Request, { params }: { params: Promise<{ type: string }> }) {
   try {
-    const session = await auth()
-    if (session?.user?.role !== "ADMIN" && session?.user?.role !== "SUPER_ADMIN") {
-      return NextResponse.json({ success: false, message: "Unauthorized" }, { status: 401 })
+    const guard = await requirePermission("VIEW_REPORTS")
+    if (!guard.ok) {
+      return NextResponse.json({ success: false, message: guard.message }, { status: 403 })
     }
 
     const { type } = await params

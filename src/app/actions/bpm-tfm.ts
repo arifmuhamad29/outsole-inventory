@@ -2,7 +2,7 @@
 
 import prisma from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
-import { auth } from "@/lib/auth"
+import { requirePermission } from "@/lib/auth-guard"
 import { createNotification } from "./notification"
 
 export async function getBpmTfmStocks() {
@@ -22,9 +22,9 @@ export async function importBpmTfmFlatCSVAction(
   rows: Record<string, string>[]
 ) {
   try {
-    const session = await auth()
-    if (!session || (!session.user.permissions?.includes("EDIT_INVENTORY") && session.user.role !== "SUPER_ADMIN")) {
-      return { success: false, message: "Unauthorized Access: Anda tidak memiliki izin untuk mengedit stok" }
+    const guard = await requirePermission("EDIT_INVENTORY")
+    if (!guard.ok) {
+      return { success: false, message: guard.message }
     }
 
     const validRecords: { codeLast: string; toolName: string; type: string; size: string; devStock: number }[] = []
@@ -101,9 +101,9 @@ export async function importBpmTfmFlatCSVAction(
 
 export async function deleteBpmTfmStockAction(id: string) {
   try {
-    const session = await auth()
-    if (!session || (!session.user.permissions?.includes("EDIT_INVENTORY") && session.user.role !== "SUPER_ADMIN")) {
-      return { success: false, message: "Unauthorized Access: Anda tidak memiliki izin untuk mengedit stok" }
+    const guard = await requirePermission("EDIT_INVENTORY")
+    if (!guard.ok) {
+      return { success: false, message: guard.message }
     }
 
     await prisma.bpmTfmStock.delete({ where: { id } })
@@ -120,9 +120,9 @@ export async function addBpmTfmBatchAction(
   items: { toolName: string; type: string; size: string; devStock: number; modelName?: string; gender?: string; satuan?: string; remark?: string }[]
 ) {
   try {
-    const session = await auth()
-    if (!session || (!session.user.permissions?.includes("EDIT_INVENTORY") && session.user.role !== "SUPER_ADMIN")) {
-      return { success: false, message: "Unauthorized Access: Anda tidak memiliki izin untuk mengedit stok" }
+    const guard = await requirePermission("EDIT_INVENTORY")
+    if (!guard.ok) {
+      return { success: false, message: guard.message }
     }
 
     // Filter out rows with no stock data
@@ -184,9 +184,9 @@ export async function addBpmTfmBatchAction(
 
 export async function updateBpmTfmStockAction(id: string, devStock: number) {
   try {
-    const session = await auth()
-    if (!session || (!session.user.permissions?.includes("EDIT_INVENTORY") && session.user.role !== "SUPER_ADMIN")) {
-      return { success: false, message: "Unauthorized Access: Anda tidak memiliki izin untuk mengedit stok" }
+    const guard = await requirePermission("EDIT_INVENTORY")
+    if (!guard.ok) {
+      return { success: false, message: guard.message }
     }
 
     await prisma.bpmTfmStock.update({

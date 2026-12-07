@@ -1,6 +1,7 @@
 "use server";
 
 import prisma from "@/lib/prisma";
+import { requirePermission } from "@/lib/auth-guard";
 import { revalidatePath } from "next/cache";
 import { createNotification } from "./notification";
 
@@ -18,6 +19,9 @@ export async function saveShoeLast(data: {
   category: string;
   sizes: Record<string, number>;
 }) {
+  const guard = await requirePermission("MANAGE_SHOE_LAST");
+  if (!guard.ok) throw new Error(guard.message);
+
   if (data.id) {
     await prisma.shoeLast.update({
       where: { id: data.id },
@@ -50,6 +54,9 @@ export async function saveShoeLast(data: {
 }
 
 export async function deleteShoeLast(id: string) {
+  const guard = await requirePermission("MANAGE_SHOE_LAST");
+  if (!guard.ok) throw new Error(guard.message);
+
   const last = await prisma.shoeLast.findUnique({ where: { id } });
   await prisma.shoeLast.delete({ where: { id } });
   revalidatePath("/lasts");

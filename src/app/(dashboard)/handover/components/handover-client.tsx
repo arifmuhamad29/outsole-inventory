@@ -34,6 +34,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { deleteHandoverAction } from "@/app/actions/handover"
 import { PrintableHandover } from "@/components/ui/printable-handover"
+import { hasPermission } from "@/lib/permissions"
 
 // Component for stabilo kuning text highlighting
 function HighlightText({ text, query }: { text: string | number | null | undefined; query: string }) {
@@ -89,7 +90,8 @@ export function HandoverClient({ toolingData, outsoleData, readOnly = false }: {
     }
   }, [printHandover])
 
-  const canDelete = !readOnly && session?.user?.role === "SUPER_ADMIN"
+  const canCreate = !readOnly && hasPermission(session?.user?.role, session?.user?.permissions, "CREATE_HANDOVER")
+  const canDelete = !readOnly && hasPermission(session?.user?.role, session?.user?.permissions, "DELETE_HANDOVER")
 
   const confirmDelete = (id: string, e: React.MouseEvent) => {
     e.preventDefault() // Prevent navigation if wrapped in link
@@ -204,7 +206,7 @@ export function HandoverClient({ toolingData, outsoleData, readOnly = false }: {
                 >
                   <RefreshCw className="w-4 h-4" />
                 </Button>
-                {!readOnly && (
+                {canCreate && (
                   <Link href="/handover/new">
                     <Button className="w-full sm:w-auto gap-2 bg-slate-900 hover:bg-slate-800 text-white">
                       <Plus className="w-4 h-4" />

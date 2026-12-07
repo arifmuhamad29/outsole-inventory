@@ -11,8 +11,17 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Button } from "@/components/ui/button"
 import { NotificationBell } from "@/components/NotificationBell"
 import { AiAssistantWidget } from "@/components/ai/ai-assistant-widget"
+import { canAccessRoute } from "@/lib/permissions"
 
-export function DashboardLayout({ children }: { children: React.ReactNode }) {
+export function DashboardLayout({
+  children,
+  liveRole,
+  livePermissions,
+}: {
+  children: React.ReactNode
+  liveRole?: string
+  livePermissions?: string[]
+}) {
   const { data: session, status } = useSession({
     required: true,
     onUnauthenticated() {
@@ -20,8 +29,8 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
     }
   })
   const pathname = usePathname()
-  const role = session?.user?.role
-  const permissions = session?.user?.permissions || []
+  const role = liveRole ?? session?.user?.role
+  const permissions = livePermissions ?? session?.user?.permissions ?? []
   const [isLoggingOut, setIsLoggingOut] = useState(false)
 
   const handleLogOut = async (e: React.FormEvent) => {
@@ -36,7 +45,7 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
     }
   }
 
-  const adminNavItems = [
+  const allNavItems = [
     { name: "Dashboard", href: "/", icon: LayoutDashboard },
     { name: "Inventory", href: "/inventory", icon: List },
     { name: "Inbound", href: "/inbound", icon: PackagePlus },
@@ -52,44 +61,12 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
     { name: "Tracking", href: "/tracking", icon: ShoppingCart },
     { name: "Conform History", href: "/conform-history", icon: Palette },
     { name: "Lab Test", href: "/lab-test", icon: FlaskConical },
-  ]
-
-  const operatorNavItems = [
-    { name: "Dashboard", href: "/", icon: LayoutDashboard },
-    { name: "Inventory", href: "/inventory", icon: List },
-    { name: "Outbound", href: "/outbound", icon: ScanBarcode },
-    { name: "Tooling (MES)", href: "/tooling", icon: Wrench },
-    { name: "Dev Tooling Stock", href: "/bpm-tfm", icon: Layers },
-    { name: "Shoe Last", href: "/lasts", icon: Footprints },
-    { name: "Handover", href: "/handover", icon: Send },
-    { name: "History / Audit", href: "/history", icon: History },
-    { name: "Tracking", href: "/tracking", icon: ShoppingCart },
-    { name: "Conform History", href: "/conform-history", icon: Palette },
-    { name: "Lab Test", href: "/lab-test", icon: FlaskConical },
-  ]
-
-  const superAdminNavItems = [
-    ...adminNavItems,
     { name: "Account Control", href: "/account-control", icon: ShieldAlert },
   ]
 
-  let baseNavItems = role === "SUPER_ADMIN" ? superAdminNavItems : (role === "ADMIN" ? adminNavItems : operatorNavItems)
-
-  // Filter based on new granular permissions
-  if (role !== "SUPER_ADMIN") {
-    baseNavItems = baseNavItems.filter(item => {
-      if (item.name === "Inbound" && !permissions.includes("MANAGE_INBOUND")) return false;
-      if (item.name === "Outbound" && !permissions.includes("MANAGE_OUTBOUND")) return false;
-      if (item.name === "History / Audit" && !permissions.includes("VIEW_HISTORY")) return false;
-      if (item.name === "Tracking" && !permissions.includes("VIEW_TRACKING") && !permissions.includes("MANAGE_TRACKING")) return false;
-      if (item.name === "Conform History" && !permissions.includes("VIEW_TRACKING") && !permissions.includes("MANAGE_TRACKING") && role !== "ADMIN") return false;
-      if (item.name === "Lab Test" && !permissions.includes("VIEW_LAB_TEST") && !permissions.includes("MANAGE_LAB_TEST") && !permissions.includes("UPDATE_LAB_TEST_RESULT") && role !== "ADMIN") return false;
-      if (item.name === "Shoe Last" && !permissions.includes("VIEW_SHOE_LAST") && !permissions.includes("MANAGE_SHOE_LAST")) return false;
-      return true;
-    });
-  }
-  
-  const navItems = baseNavItems;
+  const navItems = allNavItems.filter((item) =>
+    canAccessRoute(item.href, role, permissions)
+  );
 
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
 
@@ -117,7 +94,7 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
                   by : Arif Setiawan
                 </span>
                 <span className="px-1.5 py-0.5 rounded-md bg-primary/10 text-primary text-[9px] font-mono font-semibold border border-primary/20 shadow-sm leading-none">
-                  v2.3.2
+                  v2.3.3
                 </span>
               </div>
             </div>
@@ -187,7 +164,7 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
                 by : Arif Setiawan
               </span>
               <span className="px-1.5 py-0.5 rounded-md bg-primary/10 text-primary text-[9px] font-mono font-semibold border border-primary/20 shadow-sm leading-none">
-                v2.3.2
+                v2.3.3
               </span>
             </div>
           </div>

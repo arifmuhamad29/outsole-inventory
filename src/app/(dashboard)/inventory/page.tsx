@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma"
-import { auth } from "@/lib/auth"
+import { getLiveSessionUser } from "@/lib/auth-guard"
+import { hasAnyPermission, hasPermission } from "@/lib/permissions"
 import { DebouncedSearch } from "@/components/ui/DebouncedSearch"
 import { StatusFilter } from "@/components/ui/StatusFilter"
 import { RowsPerPageFilter } from "@/components/ui/RowsPerPageFilter"
@@ -24,8 +25,13 @@ export default async function InventoryPage(props: {
     status?: string | string[] 
   }> 
 }) {
-  const session = await auth()
-  const isAdmin = session?.user?.role === "ADMIN" || session?.user?.role === "SUPER_ADMIN"
+  const liveUser = await getLiveSessionUser()
+  const canDelete = hasPermission(liveUser?.role, liveUser?.permissions, "MANAGE_ADJUSTMENT")
+  const canOperateInventory = hasAnyPermission(liveUser?.role, liveUser?.permissions, [
+    "MANAGE_ADJUSTMENT",
+    "MANAGE_INBOUND",
+    "MANAGE_OUTBOUND",
+  ])
   
   const resolvedParams = props.searchParams ? await props.searchParams : {}
   const rawSearch = resolvedParams.search
@@ -146,7 +152,7 @@ export default async function InventoryPage(props: {
       </Suspense>
 
       <div className="space-y-4">
-        <InventoryTable outsoles={outsoles} isAdmin={isAdmin} readOnly={!isAdmin} />
+        <InventoryTable outsoles={outsoles} isAdmin={canDelete} readOnly={!canOperateInventory} />
         
         <PaginationControls 
           totalPages={Math.ceil(totalCount / limit)} 

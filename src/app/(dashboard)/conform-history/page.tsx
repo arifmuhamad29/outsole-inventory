@@ -34,6 +34,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
+import { hasAnyPermission, hasPermission } from "@/lib/permissions"
 import {
   getGroupedConformArticles,
   getArticleConformDetails,
@@ -184,10 +185,11 @@ function ConformHistoryContent() {
   const searchParams = useSearchParams()
   const initialArticle = searchParams?.get("article") || ""
 
-  const { data: session } = useSession()
+  const { data: session, status } = useSession()
   const role = session?.user?.role
   const permissions = session?.user?.permissions || []
-  const canManage = role === "SUPER_ADMIN" || permissions.includes("MANAGE_TRACKING") || role === "ADMIN"
+  const canView = hasAnyPermission(role, permissions, ["VIEW_TRACKING", "MANAGE_TRACKING"])
+  const canManage = hasPermission(role, permissions, "MANAGE_TRACKING")
 
   // VIEW MODE: "BY_COMPONENT" (Shared Component & Color) or "BY_ARTICLE" (Individual Article Monitoring)
   const [viewMode, setViewMode] = useState<"BY_COMPONENT" | "BY_ARTICLE">("BY_COMPONENT")
@@ -413,8 +415,12 @@ function ConformHistoryContent() {
   }
 
   useEffect(() => {
-    fetchData(viewModeRef.current)
-  }, [fetchData])
+    if (status === "authenticated" && canView) {
+      fetchData(viewModeRef.current)
+    } else if (status === "authenticated" && !canView) {
+      setLoading(false)
+    }
+  }, [status, canView, fetchData])
 
   // Open Window Modal for an Article
   const handleOpenWindow = useCallback(async (articleCode: string) => {
@@ -731,6 +737,16 @@ function ConformHistoryContent() {
       (item.supplier && item.supplier.toLowerCase().includes(q))
     )
   })
+
+  if (status !== "loading" && session && !canView) {
+    return (
+      <div className="flex flex-col items-center justify-center h-[70vh] space-y-4">
+        <h2 className="text-2xl font-bold text-red-600">Akses Ditolak</h2>
+        <p className="text-slate-600">Anda tidak memiliki izin untuk melihat Color Conform History.</p>
+        <p className="text-sm text-slate-500">Hubungi Super Admin jika Anda membutuhkan akses (Permission: VIEW_TRACKING / MANAGE_TRACKING).</p>
+      </div>
+    )
+  }
 
   return (
     <div className="p-4 md:p-6 space-y-6">

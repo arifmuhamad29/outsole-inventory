@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma"
-import { auth } from "@/lib/auth"
+import { getLiveSessionUser } from "@/lib/auth-guard"
+import { hasPermission } from "@/lib/permissions"
 import { redirect } from "next/navigation"
 import Link from "next/link"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -8,8 +9,11 @@ import { OpnameSessionActions } from "@/components/features/opname-actions"
 import { OpnameCreateSessionForm } from "@/components/features/opname-create-session-form"
 
 export default async function OpnamePage() {
-  const session = await auth()
-  if (session?.user?.role !== "ADMIN" && session?.user?.role !== "SUPER_ADMIN") {
+  const liveUser = await getLiveSessionUser()
+  const canManageOpname = Boolean(
+    liveUser && hasPermission(liveUser.role, liveUser.permissions, "MANAGE_STOCK_OPNAME")
+  )
+  if (!canManageOpname) {
     redirect("/")
   }
 
@@ -55,7 +59,7 @@ export default async function OpnamePage() {
                 <div className="flex justify-between items-center mt-2">
                   <span className="text-sm text-gray-600">{s._count.items} items scanned</span>
                   <div className="flex gap-2">
-                    <OpnameSessionActions id={s.id} isAdmin={session?.user?.role === "ADMIN" || session?.user?.role === "SUPER_ADMIN"} />
+                    <OpnameSessionActions id={s.id} isAdmin={canManageOpname} />
                     <Link href={`/opname/${s.id}`}>
                       <Button variant="outline" size="sm">
                         View Details

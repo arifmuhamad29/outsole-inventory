@@ -2,6 +2,7 @@
 
 import { auth } from "@/lib/auth"
 import prisma from "@/lib/prisma"
+import type { LabTest, Prisma } from "@prisma/client"
 import { revalidatePath } from "next/cache"
 
 export type LabStage = "MST" | "EXTREME" | "FSR" | "OTHER"
@@ -128,18 +129,80 @@ function resolveHandoverDate(
   }
 }
 
-function composeHandoverHistoryNote(
-  cleanNote: string | null,
-  isCustomDate: boolean,
-  formattedDate: string,
+function composeCeHandoverHistoryNote(params: {
+  qty: number
+  formattedDate: string
   recipient?: string | null
-): string | null {
-  const tags: string[] = []
-  if (isCustomDate) tags.push(`[Tgl Serah: ${formattedDate}]`)
-  if (recipient) tags.push(`[Penerima: ${recipient}]`)
-  if (tags.length === 0) return cleanNote
+  note?: string | null
+}): string {
+  const tags: string[] = [`[Tgl ke CE: ${params.formattedDate}]`]
+  if (params.recipient) tags.push(`[Penerima CE: ${params.recipient}]`)
+  tags.push(`[Qty: ${params.qty}]`)
   const prefix = tags.join(" ")
-  return cleanNote ? `${prefix} ${cleanNote}` : prefix
+  return params.note ? `${prefix} ${params.note}` : prefix
+}
+
+async function executeRetestHandoverTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    existing: LabTest
+    qty: number
+    handoverDate: Date
+    formattedDate: string
+    recipient: string | null
+    handoverNote: string | null
+    actor: { id: string; name: string; username: string; role: string }
+    now: Date
+  }
+) {
+  const { existing, qty, handoverDate, formattedDate, recipient, handoverNote, actor, now } =
+    params
+  const nextRound = existing.currentRound + 1
+  const finalRecipient = recipient ?? existing.recipient
+
+  await tx.labTest.update({
+    where: { id: existing.id },
+    data: {
+      qty,
+      currentRound: nextRound,
+      handoverStatus: "AT_CE",
+      resultStatus: "PENDING",
+      submittedAt: handoverDate,
+      submittedById: actor.id,
+      submittedByName: actor.name,
+      recipient: finalRecipient,
+      handoverNote,
+      labSubmittedAt: null,
+      labSubmittedById: null,
+      labSubmittedByName: null,
+      resultAt: null,
+      resultById: null,
+      resultByName: null,
+      resultNote: null,
+    },
+  })
+
+  await tx.labTestHistory.create({
+    data: {
+      labTestId: existing.id,
+      round: nextRound,
+      action: "HANDED_OVER",
+      previousStatus: "RETEST",
+      newStatus: "PENDING",
+      previousNote: existing.resultNote,
+      newNote: composeCeHandoverHistoryNote({
+        qty,
+        formattedDate,
+        recipient: finalRecipient,
+        note: handoverNote,
+      }),
+      actorId: actor.id,
+      actorName: actor.name,
+      actorUsername: actor.username,
+      actorRole: actor.role,
+      createdAt: now,
+    },
+  })
 }
 
 async function getAuthenticatedActor() {
@@ -170,7 +233,6 @@ async function getAuthenticatedActor() {
   const canUpdateResult = isSuperAdmin || perms.includes("UPDATE_LAB_TEST_RESULT")
   const canView =
     isSuperAdmin ||
-    user.role === "ADMIN" ||
     perms.includes("VIEW_LAB_TEST") ||
     canManage ||
     canUpdateResult
@@ -439,8 +501,10 @@ export async function createLabTestAction(input: {
     }
 
     const cleanSizes = cleanEntries.map((e) => e.size)
+    const entriesToCreate: { size: string; qty: number }[] = []
+    const entriesToRetest: { existing: LabTest; qty: number }[] = []
 
-    // Strict stage rule enforcement
+    // Strict stage rule enforcement with Retest re-handover support
     if (cleanStage === "MST" || cleanStage === "FSR") {
       if (cleanEntries.length !== 1) {
         return {
@@ -449,33 +513,65 @@ export async function createLabTestAction(input: {
         }
       }
 
+      const entry = cleanEntries[0]
       const existingSameStage = await prisma.labTest.findFirst({
         where: { model: cleanModel, stage: cleanStage },
-        select: { size: true },
       })
 
-      if (existingSameStage) {
+      if (!existingSameStage) {
+        entriesToCreate.push(entry)
+      } else if (
+        existingSameStage.resultStatus === "RETEST" &&
+        existingSameStage.size === entry.size
+      ) {
+        entriesToRetest.push({ existing: existingSameStage, qty: entry.qty })
+      } else if (existingSameStage.resultStatus === "RETEST") {
+        return {
+          success: false,
+          message: `Model ${cleanModel} pada stage ${cleanStage} sedang berstatus RETEST untuk size ${existingSameStage.size}. Untuk handover ulang (Retest), gunakan size ${existingSameStage.size} atau tombol "Handover Retest" pada baris tersebut.`,
+        }
+      } else if (existingSameStage.size === entry.size) {
+        return {
+          success: false,
+          message: `Model ${cleanModel} (${cleanStage} Size ${existingSameStage.size}) sudah terdaftar dengan status ${existingSameStage.resultStatus}. Handover ulang hanya diperbolehkan jika hasil Lab berstatus RETEST.`,
+        }
+      } else {
         return {
           success: false,
           message: `Model ${cleanModel} pada stage ${cleanStage} sudah terdaftar dengan size ${existingSameStage.size}. Stage ${cleanStage} hanya diperbolehkan 1 size.`,
         }
       }
     } else {
-      // EXTREME & OTHER: allow multiple sizes, check duplicates per (model, stage, size)
-      const existingDuplicates = await prisma.labTest.findMany({
+      // EXTREME & OTHER: allow multiple sizes; existing RETEST items become Retest re-handover
+      const existingMatches = await prisma.labTest.findMany({
         where: {
           model: cleanModel,
           stage: cleanStage,
           size: { in: cleanSizes },
         },
-        select: { size: true },
       })
 
-      if (existingDuplicates.length > 0) {
-        const dupList = existingDuplicates.map((d) => d.size).join(", ")
+      const existingBySize = new Map(existingMatches.map((m) => [m.size, m]))
+      const blockedDuplicates: LabTest[] = []
+
+      for (const entry of cleanEntries) {
+        const match = existingBySize.get(entry.size)
+        if (!match) {
+          entriesToCreate.push(entry)
+        } else if (match.resultStatus === "RETEST") {
+          entriesToRetest.push({ existing: match, qty: entry.qty })
+        } else {
+          blockedDuplicates.push(match)
+        }
+      }
+
+      if (blockedDuplicates.length > 0) {
+        const dupList = blockedDuplicates
+          .map((d) => `${d.size} (${d.resultStatus})`)
+          .join(", ")
         return {
           success: false,
-          message: `Size berikut sudah terdaftar untuk ${cleanModel} (${cleanStage}): ${dupList}.`,
+          message: `Size berikut sudah terdaftar untuk ${cleanModel} (${cleanStage}) dan tidak berstatus RETEST: ${dupList}. Handover ulang hanya diperbolehkan jika hasil Lab berstatus RETEST.`,
         }
       }
     }
@@ -491,7 +587,7 @@ export async function createLabTestAction(input: {
     const { user } = authCtx
 
     await prisma.$transaction(async (tx) => {
-      for (const entry of cleanEntries) {
+      for (const entry of entriesToCreate) {
         const created = await tx.labTest.create({
           data: {
             model: cleanModel,
@@ -514,17 +610,12 @@ export async function createLabTestAction(input: {
           },
         })
 
-        const createdTags: string[] = []
-        if (resolvedDate.isCustomDate) {
-          createdTags.push(`[Tgl ke CE: ${resolvedDate.formattedDate}]`)
-        }
-        if (cleanRecipient) {
-          createdTags.push(`[Penerima CE: ${cleanRecipient}]`)
-        }
-        const prefix = createdTags.length > 0 ? `${createdTags.join(" ")} ` : ""
-        const createdNote = cleanNote
-          ? `${prefix}Qty: ${entry.qty} — ${cleanNote}`
-          : `${prefix}Qty: ${entry.qty}`
+        const createdNote = composeCeHandoverHistoryNote({
+          qty: entry.qty,
+          formattedDate: resolvedDate.formattedDate,
+          recipient: cleanRecipient,
+          note: cleanNote,
+        })
 
         await tx.labTestHistory.create({
           data: {
@@ -543,12 +634,35 @@ export async function createLabTestAction(input: {
           },
         })
       }
+
+      for (const retestItem of entriesToRetest) {
+        await executeRetestHandoverTx(tx, {
+          existing: retestItem.existing,
+          qty: retestItem.qty,
+          handoverDate: resolvedDate.date,
+          formattedDate: resolvedDate.formattedDate,
+          recipient: cleanRecipient,
+          handoverNote: cleanNote,
+          actor: user,
+          now,
+        })
+      }
     })
 
     revalidatePath("/lab-test")
+
+    let successMessage: string
+    if (entriesToCreate.length > 0 && entriesToRetest.length > 0) {
+      successMessage = `${entriesToCreate.length} data baru & ${entriesToRetest.length} handover Retest (${cleanModel} - ${cleanStage}) berhasil dicatat ke pihak CE.`
+    } else if (entriesToRetest.length > 0) {
+      successMessage = `${entriesToRetest.length} sampel Retest (${cleanModel} - ${cleanStage}) berhasil di-handover ulang ke pihak CE.`
+    } else {
+      successMessage = `${entriesToCreate.length} data Lab Test (${cleanModel} - ${cleanStage}) berhasil dicatat (Diberikan ke CE).`
+    }
+
     return {
       success: true,
-      message: `${cleanEntries.length} data Lab Test (${cleanModel} - ${cleanStage}) berhasil dicatat (Diberikan ke CE).`,
+      message: successMessage,
     }
   } catch (error) {
     console.error("Create Lab Test Error:", error)
@@ -560,7 +674,7 @@ export async function createLabTestAction(input: {
 }
 
 export async function handoverToLabAction(input: {
-  labTestIds: string[]
+  items: { labTestId: string; qty: number }[]
   handoverDate?: string
   recipient?: string
   handoverNote?: string
@@ -577,11 +691,25 @@ export async function handoverToLabAction(input: {
       }
     }
 
-    const uniqueIds = Array.from(new Set((input.labTestIds || []).filter(Boolean)))
-    if (uniqueIds.length === 0) {
-      return { success: false, message: "Pilih minimal 1 data untuk diserahkan ke Lab." }
+    const rawItems = Array.isArray(input.items) ? input.items : []
+    if (rawItems.length === 0) {
+      return { success: false, message: "Pilih minimal 1 data untuk diserahkan ulang ke CE." }
     }
 
+    const qtyById = new Map<string, number>()
+    for (const entry of rawItems) {
+      const id = (entry.labTestId || "").trim()
+      const q = Math.floor(Number(entry.qty))
+      if (!id) {
+        return { success: false, message: "ID item Lab Test tidak valid." }
+      }
+      if (!Number.isInteger(q) || q < 1) {
+        return { success: false, message: "Jumlah (Qty) handover retest minimal 1." }
+      }
+      qtyById.set(id, q)
+    }
+
+    const uniqueIds = Array.from(qtyById.keys())
     const items = await prisma.labTest.findMany({
       where: { id: { in: uniqueIds } },
     })
@@ -610,51 +738,16 @@ export async function handoverToLabAction(input: {
 
     await prisma.$transaction(async (tx) => {
       for (const item of items) {
-        const nextRound = item.currentRound + 1
-        const finalRecipient = cleanRecipient ?? item.recipient
-        const perItemHistoryNote = composeHandoverHistoryNote(
-          cleanNote,
-          resolvedHandover.isCustomDate,
-          resolvedHandover.formattedDate,
-          finalRecipient
-        )
-
-        await tx.labTest.update({
-          where: { id: item.id },
-          data: {
-            currentRound: nextRound,
-            handoverStatus: "AT_CE",
-            resultStatus: "PENDING",
-            submittedAt: resolvedHandover.date,
-            submittedById: user.id,
-            submittedByName: user.name,
-            recipient: finalRecipient,
-            handoverNote: cleanNote,
-            labSubmittedAt: null,
-            labSubmittedById: null,
-            labSubmittedByName: null,
-            resultAt: null,
-            resultById: null,
-            resultByName: null,
-            resultNote: null,
-          },
-        })
-
-        await tx.labTestHistory.create({
-          data: {
-            labTestId: item.id,
-            round: nextRound,
-            action: "HANDED_OVER",
-            previousStatus: "RETEST",
-            newStatus: "PENDING",
-            previousNote: item.resultNote,
-            newNote: perItemHistoryNote,
-            actorId: user.id,
-            actorName: user.name,
-            actorUsername: user.username,
-            actorRole: user.role,
-            createdAt: now,
-          },
+        const reqQty = qtyById.get(item.id) || item.qty || 1
+        await executeRetestHandoverTx(tx, {
+          existing: item,
+          qty: reqQty,
+          handoverDate: resolvedHandover.date,
+          formattedDate: resolvedHandover.formattedDate,
+          recipient: cleanRecipient,
+          handoverNote: cleanNote,
+          actor: user,
+          now,
         })
       }
     })

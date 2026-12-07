@@ -3,7 +3,6 @@ import { AppSessionProvider } from "@/components/providers/session-provider"
 import { auth } from "@/lib/auth"
 import prisma from "@/lib/prisma"
 import { redirect } from "next/navigation"
-import { cookies } from "next/headers"
 import { ZombieCheck } from "@/components/auth/zombie-check"
 
 import { GlobalSearch } from "@/components/GlobalSearch"
@@ -16,17 +15,22 @@ export default async function Layout({ children }: { children: React.ReactNode }
   }
 
   let isZombie = false;
+  let liveRole: string | undefined = session.user.role;
+  let livePermissions: string[] = session.user.permissions || [];
   
-  // CRITICAL SECURITY PATCH: "Live Check" for Zombie Sessions
+  // CRITICAL SECURITY PATCH: "Live Check" for Zombie Sessions & live RBAC sync
   if (session?.user?.id) {
     try {
       const liveUser = await prisma.user.findUnique({
         where: { id: session.user.id },
-        select: { id: true, isDeleted: true, sessionVersion: true }
+        select: { id: true, isDeleted: true, sessionVersion: true, role: true, permissions: true }
       });
       
       if (!liveUser || liveUser.isDeleted || liveUser.sessionVersion !== session.user.sessionVersion) {
         isZombie = true;
+      } else {
+        liveRole = liveUser.role;
+        livePermissions = liveUser.permissions || [];
       }
     } catch (error) {
       console.error("Session live check failed:", error);
@@ -41,7 +45,7 @@ export default async function Layout({ children }: { children: React.ReactNode }
   return (
     <AppSessionProvider>
       <ZombieCheck />
-      <DashboardLayout>
+      <DashboardLayout liveRole={liveRole} livePermissions={livePermissions}>
         {children}
       </DashboardLayout>
       <GlobalSearch />

@@ -123,7 +123,10 @@ export async function updateUserRoleAction(id: string, role: "SUPER_ADMIN" | "AD
 
     await prisma.user.update({
       where: { id },
-      data: { role }
+      data: {
+        role,
+        sessionVersion: { increment: 1 },
+      },
     })
     
     revalidatePath("/account-control")
@@ -147,7 +150,10 @@ export async function updateUserPermissionsAction(id: string, permissions: strin
 
     await prisma.user.update({
       where: { id },
-      data: { permissions }
+      data: {
+        permissions,
+        sessionVersion: { increment: 1 },
+      },
     })
     
     revalidatePath("/account-control")

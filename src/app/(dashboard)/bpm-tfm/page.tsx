@@ -8,10 +8,19 @@ import { Layers, Loader2 } from "lucide-react"
 import { BpmTfmCsvImporter } from "@/components/bpm-tfm/csv-importer"
 import { ManualEntryModal } from "@/components/bpm-tfm/manual-entry-modal"
 import { BpmTfmTable } from "@/components/bpm-tfm/bpm-tfm-table"
+import { hasAnyPermission, hasPermission } from "@/lib/permissions"
 
 export default function BpmTfmPage() {
-  const { data: session } = useSession()
-  const canEdit = session?.user?.permissions?.includes("EDIT_INVENTORY") || session?.user?.role === "SUPER_ADMIN"
+  const { data: session, status } = useSession()
+  const canView = hasAnyPermission(session?.user?.role, session?.user?.permissions, [
+    "VIEW_INVENTORY",
+    "EDIT_INVENTORY",
+  ])
+  const canEdit = hasPermission(
+    session?.user?.role,
+    session?.user?.permissions,
+    "EDIT_INVENTORY"
+  )
   const [stocks, setStocks] = useState<BpmTfmStock[]>([])
   const [loading, setLoading] = useState(true)
 
@@ -27,8 +36,22 @@ export default function BpmTfmPage() {
   }
 
   useEffect(() => {
-    fetchData()
-  }, [])
+    if (status === "authenticated" && canView) {
+      fetchData()
+    } else if (status === "authenticated" && !canView) {
+      setLoading(false)
+    }
+  }, [status, canView])
+
+  if (status !== "loading" && session && !canView) {
+    return (
+      <div className="flex flex-col items-center justify-center h-[70vh] space-y-4">
+        <h2 className="text-2xl font-bold text-red-600">Akses Ditolak</h2>
+        <p className="text-slate-600">Anda tidak memiliki izin untuk melihat Stok BPM / TFM.</p>
+        <p className="text-sm text-slate-500">Hubungi Super Admin jika Anda membutuhkan akses (Permission: VIEW_INVENTORY / EDIT_INVENTORY).</p>
+      </div>
+    )
+  }
 
   if (loading) {
     return (

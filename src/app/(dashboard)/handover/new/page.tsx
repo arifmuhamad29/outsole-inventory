@@ -5,10 +5,17 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ToolingHandoverForm } from "./tooling-form"
 import { OutsoleHandoverForm } from "./outsole-form"
 import prisma from "@/lib/prisma"
+import { getLiveSessionUser } from "@/lib/auth-guard"
+import { hasPermission } from "@/lib/permissions"
+import { redirect } from "next/navigation"
 
 export const dynamic = 'force-dynamic'
 
 export default async function NewHandoverPage() {
+  const liveUser = await getLiveSessionUser()
+  if (!liveUser || !hasPermission(liveUser.role, liveUser.permissions, "CREATE_HANDOVER")) {
+    redirect("/")
+  }
   const outsoles = await prisma.outsole.findMany({
     where: { isActive: true },
     select: {

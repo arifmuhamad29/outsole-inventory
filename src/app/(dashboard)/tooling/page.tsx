@@ -9,6 +9,7 @@ import { format } from "date-fns"
 import { Wrench, Loader2, ListChecks, Search, Plus, Trash2 } from "lucide-react"
 import { ToolingDrawer } from "@/components/tooling/tooling-drawer"
 import { CsvImporter } from "@/components/tooling/csv-importer"
+import { hasAnyPermission, hasPermission } from "@/lib/permissions"
 import {
   Table,
   TableBody,
@@ -47,8 +48,16 @@ type ShoeModelWithTooling = ShoeModel & {
 }
 
 export default function ToolingPage() {
-  const { data: session } = useSession()
-  const canEdit = session?.user?.permissions?.includes("EDIT_TOOLING_MES") || session?.user?.role === "SUPER_ADMIN"
+  const { data: session, status } = useSession()
+  const canView = hasAnyPermission(session?.user?.role, session?.user?.permissions, [
+    "VIEW_TOOLING_MES",
+    "EDIT_TOOLING_MES",
+  ])
+  const canEdit = hasPermission(
+    session?.user?.role,
+    session?.user?.permissions,
+    "EDIT_TOOLING_MES"
+  )
   const [models, setModels] = useState<ShoeModelWithTooling[]>([])
   const [filteredModels, setFilteredModels] = useState<ShoeModelWithTooling[]>([])
   const [searchQuery, setSearchQuery] = useState("")
@@ -75,8 +84,12 @@ export default function ToolingPage() {
   }
 
   useEffect(() => {
-    fetchData()
-  }, [])
+    if (status === "authenticated" && canView) {
+      fetchData()
+    } else if (status === "authenticated" && !canView) {
+      setLoading(false)
+    }
+  }, [status, canView])
 
   useEffect(() => {
     if (searchQuery.trim() === "") {
@@ -123,6 +136,16 @@ export default function ToolingPage() {
         alert(res.message)
       }
     })
+  }
+
+  if (status !== "loading" && session && !canView) {
+    return (
+      <div className="flex flex-col items-center justify-center h-[70vh] space-y-4">
+        <h2 className="text-2xl font-bold text-red-600">Akses Ditolak</h2>
+        <p className="text-slate-600">Anda tidak memiliki izin untuk melihat Tooling (MES).</p>
+        <p className="text-sm text-slate-500">Hubungi Super Admin jika Anda membutuhkan akses (Permission: VIEW_TOOLING_MES / EDIT_TOOLING_MES).</p>
+      </div>
+    )
   }
 
   if (loading) {

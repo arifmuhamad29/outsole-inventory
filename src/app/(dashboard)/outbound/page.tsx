@@ -1,13 +1,14 @@
 import { OutboundClient } from "./components/outbound-client"
 import prisma from "@/lib/prisma"
-import { auth } from "@/lib/auth"
+import { getLiveSessionUser } from "@/lib/auth-guard"
+import { hasPermission } from "@/lib/permissions"
 import { redirect } from "next/navigation"
 
 export const dynamic = 'force-dynamic'
 
 export default async function OutboundPage() {
-  const session = await auth()
-  if (!session) {
+  const liveUser = await getLiveSessionUser()
+  if (!liveUser || !hasPermission(liveUser.role, liveUser.permissions, "MANAGE_OUTBOUND")) {
     redirect("/")
   }
 

@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma"
-import { auth } from "@/lib/auth"
+import { getLiveSessionUser } from "@/lib/auth-guard"
+import { hasPermission } from "@/lib/permissions"
 import { redirect } from "next/navigation"
 import {
   Table,
@@ -12,8 +13,8 @@ import {
 import { Badge } from "@/components/ui/badge"
 
 export default async function AuditPage() {
-  const session = await auth()
-  if (session?.user?.role !== "ADMIN" && session?.user?.role !== "SUPER_ADMIN") {
+  const liveUser = await getLiveSessionUser()
+  if (!liveUser || !hasPermission(liveUser.role, liveUser.permissions, "VIEW_HISTORY")) {
     redirect("/")
   }
 

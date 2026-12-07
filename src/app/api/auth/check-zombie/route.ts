@@ -12,10 +12,15 @@ export async function GET() {
   try {
     const liveUser = await prisma.user.findUnique({
       where: { id: session.user.id },
-      select: { id: true, isDeleted: true }
+      select: { id: true, isDeleted: true, sessionVersion: true }
     })
     
-    if (!liveUser || liveUser.isDeleted) {
+    if (
+      !liveUser ||
+      liveUser.isDeleted ||
+      (session.user.sessionVersion !== undefined &&
+        liveUser.sessionVersion !== session.user.sessionVersion)
+    ) {
       return NextResponse.json({ isZombie: true })
     }
     

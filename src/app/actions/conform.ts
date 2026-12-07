@@ -1,6 +1,6 @@
 "use server"
 
-import { auth } from "@/lib/auth"
+import { requirePermission } from "@/lib/auth-guard"
 import prisma from "@/lib/prisma"
 import { createNotification } from "./notification"
 import { revalidatePath } from "next/cache"
@@ -50,8 +50,8 @@ export async function getConformHistories(params?: {
   status?: string
   article?: string
 }) {
-  const session = await auth()
-  if (!session?.user?.id) throw new Error("Unauthorized")
+  const guard = await requirePermission(["VIEW_TRACKING", "MANAGE_TRACKING"])
+  if (!guard.ok) throw new Error(guard.message)
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const where: any = {}
@@ -112,8 +112,8 @@ export async function getConformHistories(params?: {
 // 2. GET TIMELINE / HISTORY FOR AN ARTICLE
 // ==========================================
 export async function getConformTimelineByArticle(article: string) {
-  const session = await auth()
-  if (!session?.user?.id) throw new Error("Unauthorized")
+  const guard = await requirePermission(["VIEW_TRACKING", "MANAGE_TRACKING"])
+  if (!guard.ok) throw new Error(guard.message)
 
   return await prisma.colorConformHistory.findMany({
     where: { article: { equals: article.trim(), mode: "insensitive" } },
@@ -126,8 +126,8 @@ export async function getConformTimelineByArticle(article: string) {
 // (Used for auto-filling article dropdown)
 // ==========================================
 export async function getArticlesFromTracking() {
-  const session = await auth()
-  if (!session?.user?.id) throw new Error("Unauthorized")
+  const guard = await requirePermission(["VIEW_TRACKING", "MANAGE_TRACKING"])
+  if (!guard.ok) throw new Error(guard.message)
 
   const trackingRows = await prisma.purchaseTracking.findMany({
     distinct: ["article"],
@@ -156,8 +156,8 @@ export async function getArticlesFromTracking() {
 // 4. CREATE NEW CONFORM RECORD
 // ==========================================
 export async function createConformEntry(data: ConformEntryInput) {
-  const session = await auth()
-  if (!session?.user?.id) throw new Error("Unauthorized")
+  const guard = await requirePermission("MANAGE_TRACKING")
+  if (!guard.ok) throw new Error(guard.message)
 
   const cleanArticle = data.article.trim().toUpperCase()
 
@@ -174,7 +174,7 @@ export async function createConformEntry(data: ConformEntryInput) {
       submissionNo: nextSubmissionNo,
       supplier: data.supplier || "-",
       projectDev: data.projectDev.trim(),
-      requesterName: data.requesterName || session.user.name || "Operator",
+      requesterName: data.requesterName || guard.user.name || "Operator",
       confirmDate: data.confirmDate ? new Date(data.confirmDate) : new Date(),
       status: data.status || "PENDING",
       approvalDate: data.approvalDate ? new Date(data.approvalDate) : null,
@@ -227,8 +227,8 @@ export async function createConformEntry(data: ConformEntryInput) {
 // 5. UPDATE CONFORM RECORD (e.g. PD Review)
 // ==========================================
 export async function updateConformEntry(id: string, data: Partial<ConformEntryInput>) {
-  const session = await auth()
-  if (!session?.user?.id) throw new Error("Unauthorized")
+  const guard = await requirePermission("MANAGE_TRACKING")
+  if (!guard.ok) throw new Error(guard.message)
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const updateData: any = {}
@@ -293,8 +293,8 @@ export async function updateConformEntry(id: string, data: Partial<ConformEntryI
 // 6. DELETE CONFORM RECORD
 // ==========================================
 export async function deleteConformEntry(id: string) {
-  const session = await auth()
-  if (!session?.user?.id) throw new Error("Unauthorized")
+  const guard = await requirePermission("MANAGE_TRACKING")
+  if (!guard.ok) throw new Error(guard.message)
 
   await prisma.colorConformHistory.delete({
     where: { id }
@@ -496,8 +496,8 @@ export async function getGroupedConformArticles(params?: {
   search?: string
   statusFilter?: string
 }) {
-  const session = await auth()
-  if (!session?.user?.id) throw new Error("Unauthorized")
+  const guard = await requirePermission(["VIEW_TRACKING", "MANAGE_TRACKING"])
+  if (!guard.ok) throw new Error(guard.message)
 
   // Parallel fetch: all conform histories and cached tracking rows
   const [allEntries, trackingRows] = await Promise.all([
@@ -752,8 +752,8 @@ export async function getGroupedConformArticles(params?: {
 
 // 7b. Get Full Article Details & CFM Rounds for the Side Drawer
 export async function getArticleConformDetails(article: string) {
-  const session = await auth()
-  if (!session?.user?.id) throw new Error("Unauthorized")
+  const guard = await requirePermission(["VIEW_TRACKING", "MANAGE_TRACKING"])
+  if (!guard.ok) throw new Error(guard.message)
 
   const cleanArticle = article.trim().toUpperCase()
 
@@ -953,8 +953,8 @@ export async function getArticleConformDetails(article: string) {
 
 // 7c. Submit a New CFM Round for a Specific Component
 export async function submitComponentCfmRound(data: ComponentCfmInput) {
-  const session = await auth()
-  if (!session?.user?.id) throw new Error("Unauthorized")
+  const guard = await requirePermission("MANAGE_TRACKING")
+  if (!guard.ok) throw new Error(guard.message)
 
   const cleanArticle = data.article.trim().toUpperCase()
   const comp = data.component.toUpperCase() as "MIDSOLE" | "OUTSOLE" | "WEDGE" | "CR"
@@ -1010,7 +1010,7 @@ export async function submitComponentCfmRound(data: ComponentCfmInput) {
       targetColor: data.targetColor || null,
       supplierColor: data.supplierColor || null,
       projectDev: data.projectDev.trim(),
-      requesterName: session.user.name || "Operator",
+      requesterName: guard.user.name || "Operator",
       confirmDate: data.confirmDate ? new Date(data.confirmDate) : new Date(),
       status: "PENDING",
       notes: data.notes || null,
@@ -1047,8 +1047,8 @@ export async function reviewComponentCfmRound(id: string, data: {
   projectDev?: string
   approvalDate?: Date | string
 }) {
-  const session = await auth()
-  if (!session?.user?.id) throw new Error("Unauthorized")
+  const guard = await requirePermission("MANAGE_TRACKING")
+  if (!guard.ok) throw new Error(guard.message)
 
   const existing = await prisma.colorConformHistory.findUnique({ where: { id } })
   if (!existing) throw new Error("Data konfirmasi tidak ditemukan")
@@ -1098,8 +1098,8 @@ export async function updateArticleDevAndSupplier(data: {
   projectDev: string
   supplier?: string
 }) {
-  const session = await auth()
-  if (!session?.user?.id) throw new Error("Unauthorized")
+  const guard = await requirePermission("MANAGE_TRACKING")
+  if (!guard.ok) throw new Error(guard.message)
 
   const cleanArticle = data.article.trim().toUpperCase()
   const dev = data.projectDev.trim() || "-"
@@ -1142,8 +1142,8 @@ export async function getGroupedComponentColorSummaries(params?: {
   statusFilter?: string
   componentFilter?: string
 }) {
-  const session = await auth()
-  if (!session?.user?.id) throw new Error("Unauthorized")
+  const guard = await requirePermission(["VIEW_TRACKING", "MANAGE_TRACKING"])
+  if (!guard.ok) throw new Error(guard.message)
 
   // Fetch cached tracking rows and conform histories in parallel
   const [trackingRows, allEntries] = await Promise.all([
@@ -1375,8 +1375,8 @@ export async function getGroupedComponentColorSummaries(params?: {
 }
 
 export async function getComponentColorGroupDetails(groupId: string) {
-  const session = await auth()
-  if (!session?.user?.id) throw new Error("Unauthorized")
+  const guard = await requirePermission(["VIEW_TRACKING", "MANAGE_TRACKING"])
+  if (!guard.ok) throw new Error(guard.message)
 
   const [rawModel, rawComp, rawColor] = groupId.split(":::")
   if (!rawModel || !rawComp || !rawColor) {
@@ -1489,8 +1489,8 @@ export async function submitSharedComponentColorRound(data: {
   imageUrl?: string
   articles?: string[]
 }) {
-  const session = await auth()
-  if (!session?.user?.id) throw new Error("Unauthorized")
+  const guard = await requirePermission("MANAGE_TRACKING")
+  if (!guard.ok) throw new Error(guard.message)
 
   const comp = data.component.toUpperCase() as "MIDSOLE" | "OUTSOLE" | "WEDGE" | "CR"
   const modelUpper = data.modelName.trim().toUpperCase()
@@ -1569,7 +1569,7 @@ export async function submitSharedComponentColorRound(data: {
       targetColor: data.targetColor.trim(),
       supplierColor: data.supplierColor?.trim() || null,
       projectDev: data.projectDev.trim(),
-      requesterName: session.user.name || "Operator",
+      requesterName: guard.user.name || "Operator",
       confirmDate: data.confirmDate ? new Date(data.confirmDate) : new Date(),
       status: "PENDING",
       notes: data.notes?.trim() || null,
@@ -1604,8 +1604,8 @@ export async function updateComponentGroupDevAndSupplier(data: {
   supplier?: string
   articles?: string[]
 }) {
-  const session = await auth()
-  if (!session?.user?.id) throw new Error("Unauthorized")
+  const guard = await requirePermission("MANAGE_TRACKING")
+  if (!guard.ok) throw new Error(guard.message)
 
   const dev = data.projectDev.trim() || "-"
   const supp = data.supplier !== undefined ? (data.supplier.trim() || null) : undefined

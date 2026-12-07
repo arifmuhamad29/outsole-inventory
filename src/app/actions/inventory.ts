@@ -1,6 +1,6 @@
 "use server"
 
-import { auth } from "@/lib/auth"
+import { getLiveSessionUser, requirePermission } from "@/lib/auth-guard"
 import { inboundSchema, adjustmentSchema, bulkInboundSchema } from "@/schemas/inventory"
 import { InventoryService } from "@/services/inventory.service"
 import { revalidatePath } from "next/cache"
@@ -15,12 +15,9 @@ function generateShortId() {
 
 export async function processInboundAction(formData: FormData) {
   try {
-    const session = await auth()
-    if (!session?.user?.id) {
-      return { success: false, message: "Unauthorized" }
-    }
-    if (session.user.role !== "SUPER_ADMIN" && !session.user.permissions?.includes("MANAGE_INBOUND")) {
-      return { success: false, message: "Forbidden: Anda tidak memiliki izin Kelola Inbound" }
+    const guard = await requirePermission("MANAGE_INBOUND")
+    if (!guard.ok) {
+      return { success: false, message: guard.message }
     }
 
     const data = {
@@ -41,13 +38,13 @@ export async function processInboundAction(formData: FormData) {
       return { success: false, message: "Invalid input data", errors: parsed.error.flatten().fieldErrors }
     }
 
-    const result = await InventoryService.processInbound(parsed.data, session.user.id)
+    const result = await InventoryService.processInbound(parsed.data, guard.user.id)
     revalidatePath("/")
     revalidatePath("/inbound")
 
     await createNotification(
       "Stok Masuk (Inbound)",
-      `${parsed.data.qty} pcs ${parsed.data.model} (${parsed.data.color}, size ${parsed.data.size}) telah masuk oleh ${session.user.name || "Operator"}.`,
+      `${parsed.data.qty} pcs ${parsed.data.model} (${parsed.data.color}, size ${parsed.data.size}) telah masuk oleh ${guard.user.name || "Operator"}.`,
       "info"
     );
 
@@ -60,12 +57,9 @@ export async function processInboundAction(formData: FormData) {
 
 export async function processAdjustmentAction(formData: FormData) {
   try {
-    const session = await auth()
-    if (!session?.user?.id) {
-      return { success: false, message: "Unauthorized" }
-    }
-    if (session.user.role !== "ADMIN" && session.user.role !== "SUPER_ADMIN") {
-      return { success: false, message: "Forbidden: Only ADMIN can perform adjustment" }
+    const guard = await requirePermission("MANAGE_ADJUSTMENT")
+    if (!guard.ok) {
+      return { success: false, message: guard.message }
     }
 
     const data = {
@@ -79,13 +73,13 @@ export async function processAdjustmentAction(formData: FormData) {
       return { success: false, message: "Invalid input data", errors: parsed.error.flatten().fieldErrors }
     }
 
-    const result = await InventoryService.processAdjustment(parsed.data, session.user.id)
+    const result = await InventoryService.processAdjustment(parsed.data, guard.user.id)
     revalidatePath("/")
     revalidatePath("/adjustment")
 
     await createNotification(
       "Stok Adjustment",
-      `Stok disesuaikan menjadi ${parsed.data.newStock} pcs oleh ${session.user.name || "Admin"}.`,
+      `Stok disesuaikan menjadi ${parsed.data.newStock} pcs oleh ${guard.user.name || "Admin"}.`,
       "warning"
     );
 
@@ -100,11 +94,10 @@ export async function hardDeleteOutsoleAction(id: string, password?: string) {
   try {
     if (!password) return { success: false, message: "Password is required" }
 
-    const session = await auth()
-    if (!session?.user?.id) return { success: false, message: "Unauthorized" }
-    if (session.user.role !== "ADMIN" && session.user.role !== "SUPER_ADMIN") return { success: false, message: "Forbidden: Only ADMIN/SUPER_ADMIN can delete permanently" }
+    const guard = await requirePermission("MANAGE_ADJUSTMENT")
+    if (!guard.ok) return { success: false, message: guard.message }
 
-    await InventoryService.hardDeleteOutsole(id, session.user.id, password)
+    await InventoryService.hardDeleteOutsole(id, guard.user.id, password)
     revalidatePath("/")
     revalidatePath("/opname")
     
@@ -119,12 +112,11 @@ export async function hardDeleteBulkOutsoleAction(ids: string[], password?: stri
   try {
     if (!password) return { success: false, message: "Password is required" }
 
-    const session = await auth()
-    if (!session?.user?.id) return { success: false, message: "Unauthorized" }
-    if (session.user.role !== "ADMIN" && session.user.role !== "SUPER_ADMIN") return { success: false, message: "Forbidden: Only ADMIN/SUPER_ADMIN can delete permanently" }
+    const guard = await requirePermission("MANAGE_ADJUSTMENT")
+    if (!guard.ok) return { success: false, message: guard.message }
 
     // Validate password once before loop to avoid running bcrypt multiple times
-    const user = await prisma.user.findUnique({ where: { id: session.user.id } })
+    const user = await prisma.user.findUnique({ where: { id: guard.user.id } })
     if (!user || !user.passwordHash) return { success: false, message: "Unauthorized" }
 
     const bcrypt = await import("bcryptjs")
@@ -137,7 +129,7 @@ export async function hardDeleteBulkOutsoleAction(ids: string[], password?: stri
     
     for (const id of ids) {
       try {
-        await InventoryService.hardDeleteOutsole(id, session.user.id, password)
+        await InventoryService.hardDeleteOutsole(id, guard.user.id, password)
         successCount++
       } catch (e) {
         console.error("Failed to delete", id, e)
@@ -163,12 +155,9 @@ export async function hardDeleteBulkOutsoleAction(ids: string[], password?: stri
 
 export async function processBulkInboundAction(rows: unknown[]) {
   try {
-    const session = await auth()
-    if (!session?.user?.id) {
-      return { success: false, message: "Unauthorized" }
-    }
-    if (session.user.role !== "SUPER_ADMIN" && !session.user.permissions?.includes("MANAGE_INBOUND")) {
-      return { success: false, message: "Forbidden: Anda tidak memiliki izin Kelola Inbound" }
+    const guard = await requirePermission("MANAGE_INBOUND")
+    if (!guard.ok) {
+      return { success: false, message: guard.message }
     }
 
     // STRICT server-side Zod re-validation — reject entire payload if any row is invalid
@@ -194,7 +183,7 @@ export async function processBulkInboundAction(rows: unknown[]) {
     }
 
     // Atomic transaction — all rows succeed or entire batch rolls back
-    const userId = session.user.id
+    const userId = guard.user.id
     await prisma.$transaction(async (tx) => {
       for (let i = 0; i < validatedRows.length; i++) {
         const row = validatedRows[i]
@@ -277,7 +266,7 @@ export async function processBulkInboundAction(rows: unknown[]) {
 
     await createNotification(
       "Bulk Import",
-      `${validatedRows.length} item outsole berhasil diimpor oleh ${session.user.name || "Operator"}.`,
+      `${validatedRows.length} item outsole berhasil diimpor oleh ${guard.user.name || "Operator"}.`,
       "success"
     );
 
@@ -300,8 +289,8 @@ export async function processBulkInboundAction(rows: unknown[]) {
 // FETCH: Get full transaction history for a specific outsole
 // ============================
 export async function getItemTransactionHistory(outsoleId: string) {
-  const session = await auth()
-  if (!session?.user?.id) {
+  const user = await getLiveSessionUser()
+  if (!user) {
     throw new Error("Unauthorized")
   }
 
@@ -330,7 +319,7 @@ export async function getItemTransactionHistory(outsoleId: string) {
 // FETCH: Get outsole by QR Code
 // ============================
 export async function getOutsoleByQRCode(qrCode: string) {
-  const session = await auth()
-  if (!session?.user?.id) return null
+  const user = await getLiveSessionUser()
+  if (!user) return null
   return await prisma.outsole.findUnique({ where: { qrCode: qrCode.trim() } })
 }

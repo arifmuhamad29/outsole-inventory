@@ -2,14 +2,13 @@
 
 import prisma from "@/lib/prisma"
 import { Prisma } from "@prisma/client"
-import { auth } from "@/lib/auth"
+import { requirePermission } from "@/lib/auth-guard"
 import { revalidatePath } from "next/cache"
 
 export async function createOpnameSessionAction(formData: FormData) {
   try {
-    const session = await auth()
-    if (!session?.user?.id) return { success: false, message: "Unauthorized" }
-    if (session.user.role !== "ADMIN" && session.user.role !== "SUPER_ADMIN") return { success: false, message: "Forbidden" }
+    const guard = await requirePermission("MANAGE_STOCK_OPNAME")
+    if (!guard.ok) return { success: false, message: guard.message }
 
     const name = formData.get("name") as string
     if (!name) return { success: false, message: "Name is required" }
@@ -17,7 +16,7 @@ export async function createOpnameSessionAction(formData: FormData) {
     const opnameSession = await prisma.stockOpnameSession.create({
       data: {
         sessionName: name,
-        createdById: session.user.id,
+        createdById: guard.user.id,
       }
     })
 
@@ -31,8 +30,8 @@ export async function createOpnameSessionAction(formData: FormData) {
 
 export async function getOutsoleByQrCodeAction(qrCode: string) {
   try {
-    const session = await auth()
-    if (!session?.user?.id) return { success: false, message: "Unauthorized" }
+    const guard = await requirePermission("MANAGE_STOCK_OPNAME")
+    if (!guard.ok) return { success: false, message: guard.message }
 
     const outsole = await prisma.outsole.findUnique({ where: { qrCode } })
     if (!outsole) return { success: false, message: "Outsole not found" }
@@ -45,8 +44,8 @@ export async function getOutsoleByQrCodeAction(qrCode: string) {
 
 export async function submitOpnameItemAction(sessionId: string, qrCode: string, physicalStock: number) {
   try {
-    const session = await auth()
-    if (session?.user?.role !== "ADMIN" && session?.user?.role !== "SUPER_ADMIN") return { success: false, message: "Forbidden" }
+    const guard = await requirePermission("MANAGE_STOCK_OPNAME")
+    if (!guard.ok) return { success: false, message: guard.message }
 
     const outsole = await prisma.outsole.findUnique({ where: { qrCode } })
     if (!outsole) return { success: false, message: "Outsole not found" }
@@ -96,11 +95,10 @@ export async function deleteStockOpnameSessionAction(id: string, password?: stri
   try {
     if (!password) return { success: false, message: "Password is required" }
 
-    const session = await auth()
-    if (!session?.user?.id) return { success: false, message: "Unauthorized" }
-    if (session.user.role !== "ADMIN" && session.user.role !== "SUPER_ADMIN") return { success: false, message: "Forbidden: Only ADMIN can delete permanently" }
+    const guard = await requirePermission("MANAGE_STOCK_OPNAME")
+    if (!guard.ok) return { success: false, message: guard.message }
 
-    const user = await prisma.user.findUnique({ where: { id: session.user.id } })
+    const user = await prisma.user.findUnique({ where: { id: guard.user.id } })
     if (!user || !user.passwordHash) return { success: false, message: "Unauthorized" }
 
     const bcrypt = await import("bcryptjs")
@@ -120,7 +118,7 @@ export async function deleteStockOpnameSessionAction(id: string, password?: stri
       // Audit log
       await tx.auditLog.create({
         data: {
-          userId: session.user.id,
+          userId: guard.user.id,
           action: "DELETE",
           entityName: "StockOpnameSession",
           entityId: id,

@@ -1,7 +1,9 @@
 "use client";
 
 import { useState, useEffect, useCallback, useTransition } from "react";
+import { useSession } from "next-auth/react";
 import { getShoeLasts, saveShoeLast, deleteShoeLast } from "@/app/actions/last";
+import { hasAnyPermission, hasPermission } from "@/lib/permissions";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -162,6 +164,16 @@ function SizeGrid({
 
 // ── MAIN PAGE ───────────────────────────────────────────────
 export default function ShoeLastPage() {
+  const { data: session, status } = useSession();
+  const canView = hasAnyPermission(session?.user?.role, session?.user?.permissions, [
+    "VIEW_SHOE_LAST",
+    "MANAGE_SHOE_LAST",
+  ]);
+  const canManage = hasPermission(
+    session?.user?.role,
+    session?.user?.permissions,
+    "MANAGE_SHOE_LAST"
+  );
   const [data, setData] = useState<ShoeLastRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -196,8 +208,12 @@ export default function ShoeLastPage() {
   }, []);
 
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    if (status === "authenticated" && canView) {
+      fetchData();
+    } else if (status === "authenticated" && !canView) {
+      setLoading(false);
+    }
+  }, [status, canView, fetchData]);
 
   // ── FILTER ─────────────────────────────────────────────────
   const filtered = data.filter((row) => {
@@ -287,6 +303,16 @@ export default function ShoeLastPage() {
   };
 
   // ── RENDER ─────────────────────────────────────────────────
+  if (status !== "loading" && session && !canView) {
+    return (
+      <div className="flex flex-col items-center justify-center h-[70vh] space-y-4">
+        <h2 className="text-2xl font-bold text-red-600">Akses Ditolak</h2>
+        <p className="text-slate-600">Anda tidak memiliki izin untuk melihat Shoe Last.</p>
+        <p className="text-sm text-slate-500">Hubungi Super Admin jika Anda membutuhkan akses (Permission: VIEW_SHOE_LAST / MANAGE_SHOE_LAST).</p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -303,9 +329,11 @@ export default function ShoeLastPage() {
           </div>
         </div>
 
-        <Button onClick={openNew} className="bg-gradient-to-r from-teal-500 to-cyan-600 hover:from-teal-600 hover:to-cyan-700 text-white shadow-sm">
-          <Plus className="w-4 h-4 mr-2" /> New Shoe Last
-        </Button>
+        {canManage && (
+          <Button onClick={openNew} className="bg-gradient-to-r from-teal-500 to-cyan-600 hover:from-teal-600 hover:to-cyan-700 text-white shadow-sm">
+            <Plus className="w-4 h-4 mr-2" /> New Shoe Last
+          </Button>
+        )}
       </div>
 
       {/* Search */}
@@ -335,20 +363,20 @@ export default function ShoeLastPage() {
                 <TableHead className="min-w-[220px] font-semibold">Models</TableHead>
                 <TableHead className="min-w-[280px] font-semibold">Active Sizes</TableHead>
                 <TableHead className="min-w-[90px] text-center font-semibold">Total Stock</TableHead>
-                <TableHead className="w-[100px] text-center font-semibold">Actions</TableHead>
+                {canManage && <TableHead className="w-[100px] text-center font-semibold">Actions</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
               {loading ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center py-16">
+                  <TableCell colSpan={canManage ? 6 : 5} className="text-center py-16">
                     <Loader2 className="w-6 h-6 animate-spin mx-auto text-muted-foreground" />
                     <p className="mt-2 text-sm text-muted-foreground">Loading data...</p>
                   </TableCell>
                 </TableRow>
               ) : filtered.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center py-16 text-muted-foreground">
+                  <TableCell colSpan={canManage ? 6 : 5} className="text-center py-16 text-muted-foreground">
                     {search ? "No results found" : "No shoe lasts registered yet"}
                   </TableCell>
                 </TableRow>
@@ -410,16 +438,18 @@ export default function ShoeLastPage() {
                           {total}
                         </Badge>
                       </TableCell>
-                      <TableCell className="text-center">
-                        <div className="flex items-center justify-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => openEdit(row)}>
-                            <Pencil className="w-4 h-4" />
-                          </Button>
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive hover:text-destructive" onClick={() => setDeleteTarget(row)}>
-                            <Trash2 className="w-4 h-4" />
-                          </Button>
-                        </div>
-                      </TableCell>
+                      {canManage && (
+                        <TableCell className="text-center">
+                          <div className="flex items-center justify-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => openEdit(row)}>
+                              <Pencil className="w-4 h-4" />
+                            </Button>
+                            <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive hover:text-destructive" onClick={() => setDeleteTarget(row)}>
+                              <Trash2 className="w-4 h-4" />
+                            </Button>
+                          </div>
+                        </TableCell>
+                      )}
                     </TableRow>
                   );
                 })

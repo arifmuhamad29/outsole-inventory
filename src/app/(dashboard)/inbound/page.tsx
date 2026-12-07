@@ -1,8 +1,15 @@
 import { InboundForm } from "@/components/features/inbound-form"
 import { BulkInbound } from "@/components/features/bulk-inbound"
 import prisma from "@/lib/prisma"
+import { getLiveSessionUser } from "@/lib/auth-guard"
+import { hasPermission } from "@/lib/permissions"
+import { redirect } from "next/navigation"
 
 export default async function InboundPage() {
+  const liveUser = await getLiveSessionUser()
+  if (!liveUser || !hasPermission(liveUser.role, liveUser.permissions, "MANAGE_INBOUND")) {
+    redirect("/")
+  }
   const dbModels = await prisma.outsole.findMany({
     distinct: ['model'],
     select: { model: true },

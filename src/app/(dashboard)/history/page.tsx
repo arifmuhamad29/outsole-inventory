@@ -12,7 +12,8 @@ import {
 import { DebouncedSearch } from "@/components/ui/DebouncedSearch"
 import { PaginationControls } from "@/components/ui/PaginationControls"
 import { History } from "lucide-react"
-import { auth } from "@/lib/auth"
+import { getLiveSessionUser } from "@/lib/auth-guard"
+import { hasPermission } from "@/lib/permissions"
 
 // Types for Raw SQL mapping
 type RawActivity = {
@@ -30,9 +31,9 @@ type RawActivity = {
 }
 
 export default async function HistoryPage({ searchParams }: { searchParams: Promise<{ [key: string]: string | string[] | undefined }> }) {
-  const session = await auth()
+  const liveUser = await getLiveSessionUser()
   
-  if (!session || (!session.user.permissions?.includes("VIEW_HISTORY") && session.user.role !== "SUPER_ADMIN")) {
+  if (!liveUser || !hasPermission(liveUser.role, liveUser.permissions, "VIEW_HISTORY")) {
     return (
       <div className="flex flex-col items-center justify-center h-[70vh] space-y-4">
         <h2 className="text-2xl font-bold text-red-600">Akses Ditolak</h2>

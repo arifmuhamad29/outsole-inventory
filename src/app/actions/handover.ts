@@ -3,7 +3,7 @@
 import prisma from "@/lib/prisma"
 import crypto from "crypto"
 import { revalidatePath } from "next/cache"
-import { auth } from "@/lib/auth"
+import { requirePermission } from "@/lib/auth-guard"
 import { createNotification } from "./notification"
 
 export async function getRealTimeStock(
@@ -147,12 +147,12 @@ type HandoverPayload = {
 
 export async function submitHandoverAction(data: HandoverPayload): Promise<{ success: boolean; message: string }> {
   try {
-    const session = await auth()
-    if (!session || (!session.user.permissions?.includes("CREATE_HANDOVER") && session.user.role !== "SUPER_ADMIN")) {
-      return { success: false, message: "Unauthorized Access: You do not have permission to create handovers" }
+    const guard = await requirePermission("CREATE_HANDOVER")
+    if (!guard.ok) {
+      return { success: false, message: guard.message }
     }
 
-    const actualGiver = session.user.username || session.user.name || "SYSTEM"
+    const actualGiver = guard.user.username || guard.user.name || "SYSTEM"
     const { date, recipient, modelName, codeLast, items } = data
 
     await prisma.$transaction(async (tx) => {
@@ -240,7 +240,7 @@ export async function submitHandoverAction(data: HandoverPayload): Promise<{ suc
 
     await createNotification(
       "Handover Baru",
-      `Handover ke ${data.recipient} (${data.items.length} item) berhasil dilakukan oleh ${session?.user?.name || "System"}.`,
+      `Handover ke ${data.recipient} (${data.items.length} item) berhasil dilakukan oleh ${guard.user.name || "System"}.`,
       "success"
     );
     
@@ -253,6 +253,9 @@ export async function submitHandoverAction(data: HandoverPayload): Promise<{ suc
 
 export async function getHandoversAction() {
   try {
+    const guard = await requirePermission(["VIEW_HANDOVER", "CREATE_HANDOVER", "DELETE_HANDOVER"])
+    if (!guard.ok) return []
+
     const handovers = await prisma.handover.findMany({
       include: {
         items: true,
@@ -272,9 +275,9 @@ export async function getHandoversAction() {
 
 export async function deleteHandoverAction(id: string): Promise<{ success: boolean; message: string }> {
   try {
-    const session = await auth()
-    if (!session || (!session.user.permissions?.includes("DELETE_HANDOVER") && session.user.role !== "SUPER_ADMIN")) {
-      throw new Error("Unauthorized Access: You do not have permission to delete handovers")
+    const guard = await requirePermission("DELETE_HANDOVER")
+    if (!guard.ok) {
+      return { success: false, message: guard.message }
     }
 
     await prisma.$transaction(async (tx) => {
@@ -332,15 +335,15 @@ export async function deleteHandoverAction(id: string): Promise<{ success: boole
                    data: { stock: outsole.stock + (Number(item.qty) || 0) }
                  })
                  
-                 await tx.transaction.create({
-                   data: {
-                     outsoleId: outsole.id,
-                     userId: session.user.id,
-                     type: "INBOUND",
-                     qty: Number(item.qty) || 0,
-                     notes: `Pengembalian stok (Handover dihapus)`
-                   }
-                 })
+                  await tx.transaction.create({
+                    data: {
+                      outsoleId: outsole.id,
+                      userId: guard.user.id,
+                      type: "INBOUND",
+                      qty: Number(item.qty) || 0,
+                      notes: `Pengembalian stok (Handover dihapus)`
+                    }
+                  })
                }
             }
           } else {
@@ -411,12 +414,12 @@ export type OutsoleHandoverScannerPayload = {
 
 export async function submitOutsoleHandoverAction(data: OutsoleHandoverScannerPayload): Promise<{ success: boolean; message: string }> {
   try {
-    const session = await auth()
-    if (!session || (!session.user.permissions?.includes("CREATE_HANDOVER") && session.user.role !== "SUPER_ADMIN")) {
-      return { success: false, message: "Unauthorized Access: You do not have permission to create handovers" }
+    const guard = await requirePermission("CREATE_HANDOVER")
+    if (!guard.ok) {
+      return { success: false, message: guard.message }
     }
 
-    const actualGiver = session.user.username || session.user.name || "SYSTEM"
+    const actualGiver = guard.user.username || guard.user.name || "SYSTEM"
     const { date, recipient, items } = data
 
     await prisma.$transaction(async (tx) => {
@@ -457,7 +460,7 @@ export async function submitOutsoleHandoverAction(data: OutsoleHandoverScannerPa
         await tx.transaction.create({
           data: {
             outsoleId: item.outsoleId,
-            userId: session.user.id,
+            userId: guard.user.id,
             type: "OUTBOUND",
             qty: item.qty,
             notes: `Handover ke ${recipient}${item.remark ? ' - ' + item.remark : ''}`

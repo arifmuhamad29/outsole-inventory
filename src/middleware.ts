@@ -1,12 +1,12 @@
 import NextAuth from "next-auth"
 import { authConfig } from "@/lib/auth.config"
+import { canAccessRoute } from "@/lib/permissions"
 
 const { auth } = NextAuth(authConfig)
 import { NextResponse } from "next/server"
 
 const publicRoutes = ["/login"]
 const openRoutes = ["/public", "/api/logout"]
-const operatorRoutes = ["/", "/outbound", "/inventory", "/tooling", "/bpm-tfm", "/handover", "/history", "/tracking", "/lab-test"]
 
 // Simple in-memory rate limiter for Edge environment
 type RateLimitInfo = { count: number; expiresAt: number }
@@ -90,28 +90,16 @@ export default auth((req) => {
   }
 
   const role = req.auth?.user?.role
+  const permissions = req.auth?.user?.permissions || []
 
-  if (role === "OPERATOR") {
-    // Exact match for operator routes or starting with those base paths?
-    // /outbound, /, etc.
-    const isOperatorAllowed = operatorRoutes.some(
-      (route) => nextUrl.pathname === route || nextUrl.pathname.startsWith(`${route}/`)
-    )
-    
-    // exception for "/" since it starts with "/" for everything
-    if (nextUrl.pathname === "/") {
-      return NextResponse.next()
+  if (!canAccessRoute(nextUrl.pathname, role, permissions)) {
+    if (nextUrl.pathname.startsWith("/api/")) {
+      return NextResponse.json(
+        { success: false, message: "Forbidden: Anda tidak memiliki izin akses." },
+        { status: 403 }
+      )
     }
-
-    if (!isOperatorAllowed && !nextUrl.pathname.startsWith("/api/scanner/outbound")) {
-      return NextResponse.redirect(new URL("/", nextUrl))
-    }
-  }
-
-  if (nextUrl.pathname.startsWith("/account-control")) {
-    if (role !== "SUPER_ADMIN") {
-      return NextResponse.redirect(new URL("/", nextUrl))
-    }
+    return NextResponse.redirect(new URL("/", nextUrl))
   }
 
   return NextResponse.next()

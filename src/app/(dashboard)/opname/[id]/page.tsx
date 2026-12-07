@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma"
-import { auth } from "@/lib/auth"
+import { getLiveSessionUser } from "@/lib/auth-guard"
+import { hasPermission } from "@/lib/permissions"
 import { notFound, redirect } from "next/navigation"
 import { OpnameScanner } from "@/components/features/opname-scanner"
 import {
@@ -14,8 +15,10 @@ import {
 export default async function OpnameDetailsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
 
-  const session = await auth()
-  if (session?.user?.role !== "ADMIN" && session?.user?.role !== "SUPER_ADMIN") redirect("/")
+  const liveUser = await getLiveSessionUser()
+  if (!liveUser || !hasPermission(liveUser.role, liveUser.permissions, "MANAGE_STOCK_OPNAME")) {
+    redirect("/")
+  }
 
   const opnameSession = await prisma.stockOpnameSession.findUnique({
     where: { id },

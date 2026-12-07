@@ -2,39 +2,58 @@
 
 import prisma from "@/lib/prisma";
 import { buildInventoryWhereClause } from "@/lib/inventory-search";
+import { getLiveSessionUser } from "@/lib/auth-guard";
+import { hasAnyPermission } from "@/lib/permissions";
 
 export async function globalSearchAll(query: string) {
   if (!query || query.trim() === "") return [];
-  
-  // 1. Run queries concurrently across multiple tables
+
+  const user = await getLiveSessionUser();
+  if (!user) return [];
+
+  const canSearchTracking = hasAnyPermission(user.role, user.permissions, [
+    "VIEW_TRACKING",
+    "MANAGE_TRACKING",
+  ]);
+  const canSearchHandover = hasAnyPermission(user.role, user.permissions, [
+    "VIEW_HANDOVER",
+    "CREATE_HANDOVER",
+    "DELETE_HANDOVER",
+  ]);
+
+  // 1. Run queries concurrently across permitted tables
   const [trackingData, inventoryData, handoverData] = await Promise.all([
-    prisma.purchaseTracking.findMany({
-      where: {
-        OR: [
-          { article: { contains: query, mode: "insensitive" } },
-          { modelName: { contains: query, mode: "insensitive" } },
-          { poNumber: { contains: query, mode: "insensitive" } },
-        ],
-      },
-      distinct: ["batchId"],
-      take: 5,
-      include: { season: true }
-    }),
+    canSearchTracking
+      ? prisma.purchaseTracking.findMany({
+          where: {
+            OR: [
+              { article: { contains: query, mode: "insensitive" } },
+              { modelName: { contains: query, mode: "insensitive" } },
+              { poNumber: { contains: query, mode: "insensitive" } },
+            ],
+          },
+          distinct: ["batchId"],
+          take: 5,
+          include: { season: true }
+        })
+      : Promise.resolve([]),
     prisma.outsole.findMany({
       where: buildInventoryWhereClause({ search: query }),
       distinct: ["article", "model", "poNumber"],
       take: 5,
     }),
-    prisma.handover.findMany({
-      where: {
-        OR: [
-          { recipient: { contains: query, mode: "insensitive" } },
-          { modelName: { contains: query, mode: "insensitive" } },
-          { codeLast: { contains: query, mode: "insensitive" } },
-        ],
-      },
-      take: 5,
-    })
+    canSearchHandover
+      ? prisma.handover.findMany({
+          where: {
+            OR: [
+              { recipient: { contains: query, mode: "insensitive" } },
+              { modelName: { contains: query, mode: "insensitive" } },
+              { codeLast: { contains: query, mode: "insensitive" } },
+            ],
+          },
+          take: 5,
+        })
+      : Promise.resolve([])
   ]);
 
   // 2. Normalize and format the results into a single universal array

@@ -1,6 +1,8 @@
 "use client"
 
 import { useState } from "react"
+import { useSession } from "next-auth/react"
+import { hasPermission } from "@/lib/permissions"
 import {
   Card,
   CardContent,
@@ -96,12 +98,28 @@ const FILENAME_MAP: Record<ExportKey, string> = {
 }
 
 export default function ReportsPage() {
+  const { data: session, status } = useSession()
+  const canViewReports = hasPermission(
+    session?.user?.role,
+    session?.user?.permissions,
+    "VIEW_REPORTS"
+  )
   const [loading, setLoading] = useState<Record<ExportKey, boolean>>({
     inventory: false,
     bpmtfm: false,
     handover: false,
     tracking: false,
   })
+
+  if (status !== "loading" && session && !canViewReports) {
+    return (
+      <div className="flex flex-col items-center justify-center h-[70vh] space-y-4">
+        <h2 className="text-2xl font-bold text-red-600">Akses Ditolak</h2>
+        <p className="text-slate-600">Anda tidak memiliki izin untuk melihat dan mengexport laporan.</p>
+        <p className="text-sm text-slate-500">Hubungi Super Admin jika Anda membutuhkan akses (Permission: VIEW_REPORTS).</p>
+      </div>
+    )
+  }
 
   const handleExport = async (key: ExportKey) => {
     setLoading((prev) => ({ ...prev, [key]: true }))

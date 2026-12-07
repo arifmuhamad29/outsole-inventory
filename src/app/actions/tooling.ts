@@ -1,14 +1,14 @@
 "use server"
 
-import { auth } from "@/lib/auth"
+import { requirePermission } from "@/lib/auth-guard"
 import prisma from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
 
 export async function updateToolingPhaseStatus(phaseId: string, newStatus: string) {
   try {
-    const session = await auth()
-    if (!session || (!session.user.permissions?.includes("EDIT_TOOLING_MES") && session.user.role !== "SUPER_ADMIN")) {
-      return { success: false, message: "Unauthorized Access: Anda tidak memiliki izin untuk mengedit tooling" }
+    const guard = await requirePermission("EDIT_TOOLING_MES")
+    if (!guard.ok) {
+      return { success: false, message: guard.message }
     }
 
     const phase = await prisma.toolingPhase.findUnique({
@@ -59,9 +59,9 @@ export async function updateModelToolingAction(modelId: string, payload: {
   deletedItemIds?: string[]
 }) {
   try {
-    const session = await auth()
-    if (!session || (!session.user.permissions?.includes("EDIT_TOOLING_MES") && session.user.role !== "SUPER_ADMIN")) {
-      return { success: false, message: "Unauthorized Access: Anda tidak memiliki izin untuk mengedit tooling" }
+    const guard = await requirePermission("EDIT_TOOLING_MES")
+    if (!guard.ok) {
+      return { success: false, message: guard.message }
     }
 
     const deletedIds = new Set(payload.deletedItemIds || [])
@@ -265,9 +265,9 @@ const ASSEMBLY_DEFAULTS = [
 
 export async function createShoeModelAction(name: string) {
   try {
-    const session = await auth()
-    if (!session || (!session.user.permissions?.includes("EDIT_TOOLING_MES") && session.user.role !== "SUPER_ADMIN")) {
-      return { success: false, message: "Unauthorized Access: Anda tidak memiliki izin untuk mengedit tooling" }
+    const guard = await requirePermission("EDIT_TOOLING_MES")
+    if (!guard.ok) {
+      return { success: false, message: guard.message }
     }
 
     if (!name || name.trim() === "") {
@@ -327,9 +327,9 @@ export async function createShoeModelAction(name: string) {
 
 export async function deleteShoeModelAction(id: string) {
   try {
-    const session = await auth()
-    if (!session || (!session.user.permissions?.includes("EDIT_TOOLING_MES") && session.user.role !== "SUPER_ADMIN")) {
-      return { success: false, message: "Unauthorized Access: Anda tidak memiliki izin untuk mengedit tooling" }
+    const guard = await requirePermission("EDIT_TOOLING_MES")
+    if (!guard.ok) {
+      return { success: false, message: guard.message }
     }
 
     await prisma.shoeModel.delete({
@@ -346,9 +346,9 @@ export async function deleteShoeModelAction(id: string) {
 
 export async function importSingleModelAction(modelName: string, rows: Record<string, string>[]) {
   try {
-    const session = await auth()
-    if (!session || (!session.user.permissions?.includes("EDIT_TOOLING_MES") && session.user.role !== "SUPER_ADMIN")) {
-      return { success: false, message: "Unauthorized Access: Anda tidak memiliki izin untuk mengedit tooling" }
+    const guard = await requirePermission("EDIT_TOOLING_MES")
+    if (!guard.ok) {
+      return { success: false, message: guard.message }
     }
 
     if (!modelName || !rows || rows.length === 0) {

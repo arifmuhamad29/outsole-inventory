@@ -2,8 +2,22 @@ export const dynamic = "force-dynamic";
 
 import prisma from "@/lib/prisma"
 import { HandoverClient } from "./components/handover-client"
+import { getLiveSessionUser } from "@/lib/auth-guard"
+import { hasAnyPermission } from "@/lib/permissions"
+import { redirect } from "next/navigation"
 
 export default async function HandoverPage() {
+  const liveUser = await getLiveSessionUser()
+  if (
+    !liveUser ||
+    !hasAnyPermission(liveUser.role, liveUser.permissions, [
+      "VIEW_HANDOVER",
+      "CREATE_HANDOVER",
+      "DELETE_HANDOVER",
+    ])
+  ) {
+    redirect("/")
+  }
   const handovers = await prisma.handover.findMany({
     include: {
       items: true

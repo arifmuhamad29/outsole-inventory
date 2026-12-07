@@ -1,6 +1,7 @@
 "use server"
 
 import prisma from "@/lib/prisma"
+import { requirePermission } from "@/lib/auth-guard"
 
 // ============================================================
 // EXPORT SERVER ACTIONS — Fetches all records (no pagination)
@@ -8,6 +9,9 @@ import prisma from "@/lib/prisma"
 // ============================================================
 
 export async function exportInventoryData() {
+  const guard = await requirePermission("VIEW_REPORTS")
+  if (!guard.ok) throw new Error(guard.message)
+
   const items = await prisma.outsole.findMany({
     where: { isActive: true },
     orderBy: [{ model: "asc" }, { article: "asc" }, { size: "asc" }],
@@ -30,6 +34,9 @@ export async function exportInventoryData() {
 }
 
 export async function exportBpmTfmData() {
+  const guard = await requirePermission("VIEW_REPORTS")
+  if (!guard.ok) throw new Error(guard.message)
+
   const items = await prisma.bpmTfmStock.findMany({
     orderBy: [{ modelName: "asc" }, { codeLast: "asc" }, { toolName: "asc" }, { size: "asc" }],
   })
@@ -48,6 +55,9 @@ export async function exportBpmTfmData() {
 }
 
 export async function exportHandoverData() {
+  const guard = await requirePermission("VIEW_REPORTS")
+  if (!guard.ok) throw new Error(guard.message)
+
   const items = await prisma.handover.findMany({
     include: { items: true },
     orderBy: { date: "desc" },
@@ -94,6 +104,9 @@ export async function exportHandoverData() {
 }
 
 export async function exportTrackingData() {
+  const guard = await requirePermission("VIEW_REPORTS")
+  if (!guard.ok) throw new Error(guard.message)
+
   const items = await prisma.purchaseTracking.findMany({
     orderBy: [{ batchId: "asc" }, { size: "asc" }],
   })

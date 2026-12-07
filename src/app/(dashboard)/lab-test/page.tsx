@@ -179,6 +179,41 @@ function getStatusDisplay(status: string | null | undefined): string {
   }
 }
 
+function stripLabDatePrefix(note: string | null | undefined): string {
+  if (!note) return ""
+  return note.replace(/^\[Tgl ke Lab:[^\]]+\]\s*/i, "").trim()
+}
+
+function getPreviousRoundSummary(item: LabTestRecord): {
+  round: number
+  retestNote: string
+  retestAt: string
+} | null {
+  if (item.currentRound <= 1) return null
+  const prevRetest = item.histories.find(
+    (h) =>
+      h.round < item.currentRound &&
+      (h.action === "RESULT_RETEST" ||
+        (h.action === "RESULT_REVISED" && h.newStatus === "RETEST"))
+  )
+  if (prevRetest) {
+    return {
+      round: prevRetest.round,
+      retestNote: stripLabDatePrefix(prevRetest.newNote),
+      retestAt: prevRetest.createdAt,
+    }
+  }
+  const lastHandover = item.histories.find((h) => h.action === "HANDED_OVER")
+  if (lastHandover) {
+    return {
+      round: Math.max(1, lastHandover.round - 1),
+      retestNote: stripLabDatePrefix(lastHandover.previousNote),
+      retestAt: lastHandover.createdAt,
+    }
+  }
+  return null
+}
+
 export default function LabTestPage() {
   const [items, setItems] = useState<LabTestRecord[]>([])
   const [globalHistories, setGlobalHistories] = useState<LabTestHistoryRecord[]>([])
@@ -215,6 +250,7 @@ export default function LabTestPage() {
 
   // Handover Dialog State (Retest to CE)
   const [handoverTargets, setHandoverTargets] = useState<LabTestRecord[]>([])
+  const [handoverQtyMap, setHandoverQtyMap] = useState<Record<string, string>>({})
   const [handoverDate, setHandoverDate] = useState(getTodayWibInputValue)
   const [handoverRecipient, setHandoverRecipient] = useState("")
   const [handoverNote, setHandoverNote] = useState("")
@@ -333,6 +369,119 @@ export default function LabTestPage() {
     })
   }, [globalHistories, historySearch, historyActionFilter])
 
+  // Live Retest detection for Create / Re-Handover Dialog
+  type RowMatchStatus =
+    | { status: "NEW" }
+    | { status: "RETEST_MATCH"; existing: LabTestRecord }
+    | { status: "STAGE_RETEST_DIFF_SIZE"; existing: LabTestRecord }
+    | { status: "BLOCKED"; existing: LabTestRecord }
+
+  const createMatchAnalysis = useMemo(() => {
+    const cleanModel = createModel.trim().toUpperCase()
+    const sameModelStageItems = cleanModel
+      ? items.filter((i) => i.model === cleanModel && i.stage === createStage)
+      : []
+    const retestCandidates = sameModelStageItems.filter((i) => i.resultStatus === "RETEST")
+    const isSingleSizeStage = createStage === "MST" || createStage === "FSR"
+    const activeRows = isSingleSizeStage ? sizeRows.slice(0, 1) : sizeRows
+    const rowStatuses: Record<string, RowMatchStatus> = {}
+
+    let retestCount = 0
+    let newCount = 0
+    let blockedCount = 0
+
+    for (const row of activeRows) {
+      const cleanSz = row.size.trim().toUpperCase()
+      let matchResult: RowMatchStatus = { status: "NEW" }
+
+      if (cleanModel) {
+        if (isSingleSizeStage) {
+          const existingSameStage = sameModelStageItems[0]
+          if (existingSameStage) {
+            if (existingSameStage.resultStatus === "RETEST") {
+              if (!cleanSz || existingSameStage.size === cleanSz) {
+                matchResult =
+                  cleanSz === existingSameStage.size
+                    ? { status: "RETEST_MATCH", existing: existingSameStage }
+                    : { status: "NEW" }
+              } else {
+                matchResult = {
+                  status: "STAGE_RETEST_DIFF_SIZE",
+                  existing: existingSameStage,
+                }
+              }
+            } else {
+              matchResult = { status: "BLOCKED", existing: existingSameStage }
+            }
+          }
+        } else if (cleanSz) {
+          const exactMatch = sameModelStageItems.find((i) => i.size === cleanSz)
+          if (exactMatch) {
+            if (exactMatch.resultStatus === "RETEST") {
+              matchResult = { status: "RETEST_MATCH", existing: exactMatch }
+            } else {
+              matchResult = { status: "BLOCKED", existing: exactMatch }
+            }
+          }
+        }
+      }
+
+      rowStatuses[row.id] = matchResult
+      if (matchResult.status === "RETEST_MATCH") {
+        retestCount++
+      } else if (
+        matchResult.status === "BLOCKED" ||
+        matchResult.status === "STAGE_RETEST_DIFF_SIZE"
+      ) {
+        blockedCount++
+      } else {
+        newCount++
+      }
+    }
+
+    return {
+      retestCandidates,
+      rowStatuses,
+      retestCount,
+      newCount,
+      blockedCount,
+    }
+  }, [createModel, createStage, sizeRows, items])
+
+  const applyRetestCandidate = (cand: LabTestRecord) => {
+    const isSingleSizeStage = createStage === "MST" || createStage === "FSR"
+    if (isSingleSizeStage) {
+      setSizeRows((prev) => [
+        {
+          id: prev[0]?.id || "row-1",
+          size: cand.size,
+          qty: String(cand.qty || 1),
+        },
+      ])
+    } else {
+      setSizeRows((prev) => {
+        const existingIdx = prev.findIndex(
+          (r) => r.size.trim().toUpperCase() === cand.size
+        )
+        if (existingIdx !== -1) return prev
+        if (prev.length === 1 && !prev[0].size.trim()) {
+          return [{ id: prev[0].id, size: cand.size, qty: String(cand.qty || 1) }]
+        }
+        return [
+          ...prev,
+          {
+            id: `row-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            size: cand.size,
+            qty: String(cand.qty || 1),
+          },
+        ]
+      })
+    }
+    if (!createRecipient.trim() && cand.recipient) {
+      setCreateRecipient(cand.recipient)
+    }
+  }
+
   // Helpers for Size & Jumlah rows
   const addSizeRow = () => {
     setSizeRows((prev) => [
@@ -415,8 +564,16 @@ export default function LabTestPage() {
 
   const openHandoverModal = (targets: LabTestRecord[]) => {
     setHandoverTargets(targets)
+    const qtyMap: Record<string, string> = {}
+    for (const t of targets) {
+      qtyMap[t.id] = String(t.qty || 1)
+    }
+    setHandoverQtyMap(qtyMap)
     setHandoverDate(getTodayWibInputValue())
-    setHandoverRecipient(targets.length === 1 ? targets[0].recipient || "" : "")
+    const uniqueRecipients = Array.from(
+      new Set(targets.map((t) => (t.recipient || "").trim()).filter(Boolean))
+    )
+    setHandoverRecipient(uniqueRecipients.length === 1 ? uniqueRecipients[0] : "")
     setHandoverNote("")
   }
 
@@ -424,9 +581,19 @@ export default function LabTestPage() {
     e.preventDefault()
     if (handoverTargets.length === 0) return
 
+    const payloadItems: { labTestId: string; qty: number }[] = []
+    for (const target of handoverTargets) {
+      const parsedQty = Math.floor(Number(handoverQtyMap[target.id] ?? target.qty))
+      if (!Number.isInteger(parsedQty) || parsedQty < 1) {
+        toast.error(`Jumlah (Qty) untuk ${target.model} Size ${target.size} minimal 1.`)
+        return
+      }
+      payloadItems.push({ labTestId: target.id, qty: parsedQty })
+    }
+
     startTransition(async () => {
       const res = await handoverToLabAction({
-        labTestIds: handoverTargets.map((t) => t.id),
+        items: payloadItems,
         handoverDate,
         recipient: handoverRecipient,
         handoverNote,
@@ -434,6 +601,7 @@ export default function LabTestPage() {
       if (res.success) {
         toast.success("Berhasil Diserahkan", { description: res.message })
         setHandoverTargets([])
+        setHandoverQtyMap({})
         setHandoverNote("")
         setSelectedIds([])
         await loadData()
@@ -540,32 +708,37 @@ export default function LabTestPage() {
       return
     }
 
-    const trackingRows = items.map((item) => ({
-      Model: item.model,
-      Stage: item.stage,
-      Size: item.size,
-      Qty: item.qty,
-      Ronde: getRoundLabel(item.currentRound),
-      "Status Alur":
-        item.resultStatus === "PASS"
-          ? "PASS"
-          : item.resultStatus === "RETEST"
-            ? "RETEST"
-            : item.resultStatus === "ON_TEST"
-              ? "Sedang Dites di Lab"
-              : "Sudah Diberikan ke CE",
-      "Diserahkan Dev Oleh": item.submittedByName || "-",
-      "Penerima (CE)": item.recipient || "-",
-      "Tgl Diberikan ke CE (WIB)": formatWibDate(item.submittedAt || item.createdAt),
-      "Catatan ke CE": item.handoverNote || "-",
-      "Tgl Diserahkan ke Lab (WIB)": formatWibDate(item.labSubmittedAt),
-      "Dicatat Masuk Lab Oleh": item.labSubmittedByName || "-",
-      "Hasil Lab": getStatusDisplay(item.resultStatus),
-      "Catatan Hasil Lab (Note)": item.resultNote || "-",
-      "Diperiksa Oleh (Lab)": item.resultByName || "-",
-      "Waktu Hasil Lab (WIB)": formatWibDateTime(item.resultAt),
-      "Pernah Direvisi": item.hasRevisedResult ? "Ya" : "Tidak",
-    }))
+    const trackingRows = items.map((item) => {
+      const prev = getPreviousRoundSummary(item)
+      return {
+        Model: item.model,
+        Stage: item.stage,
+        Size: item.size,
+        Qty: item.qty,
+        Ronde: getRoundLabel(item.currentRound),
+        "Total Handover": item.currentRound,
+        "Catatan Retest Sebelumnya": prev?.retestNote || "-",
+        "Status Alur":
+          item.resultStatus === "PASS"
+            ? "PASS"
+            : item.resultStatus === "RETEST"
+              ? "RETEST"
+              : item.resultStatus === "ON_TEST"
+                ? "Sedang Dites di Lab"
+                : "Sudah Diberikan ke CE",
+        "Diserahkan Dev Oleh": item.submittedByName || "-",
+        "Penerima (CE)": item.recipient || "-",
+        "Tgl Diberikan ke CE (WIB)": formatWibDate(item.submittedAt || item.createdAt),
+        "Catatan ke CE": item.handoverNote || "-",
+        "Tgl Diserahkan ke Lab (WIB)": formatWibDate(item.labSubmittedAt),
+        "Dicatat Masuk Lab Oleh": item.labSubmittedByName || "-",
+        "Hasil Lab": getStatusDisplay(item.resultStatus),
+        "Catatan Hasil Lab (Note)": item.resultNote || "-",
+        "Diperiksa Oleh (Lab)": item.resultByName || "-",
+        "Waktu Hasil Lab (WIB)": formatWibDateTime(item.resultAt),
+        "Pernah Direvisi": item.hasRevisedResult ? "Ya" : "Tidak",
+      }
+    })
 
     const historyRows = globalHistories.map((h) => ({
       "Waktu Server (WIB)": formatWibDateTime(h.createdAt),
@@ -895,6 +1068,7 @@ export default function LabTestPage() {
                   filteredItems.map((item) => {
                     const isEligibleForHandover = item.resultStatus === "RETEST"
                     const isChecked = selectedIds.includes(item.id)
+                    const prevSummary = getPreviousRoundSummary(item)
 
                     return (
                       <TableRow key={item.id} className="hover:bg-slate-50/70">
@@ -946,9 +1120,27 @@ export default function LabTestPage() {
                         </TableCell>
 
                         <TableCell className="whitespace-nowrap">
-                          <Badge variant="outline" className="font-mono text-xs">
-                            {getRoundLabel(item.currentRound)}
-                          </Badge>
+                          <div className="flex flex-col items-start gap-1">
+                            <Badge
+                              variant="outline"
+                              className={`font-mono text-xs ${
+                                item.currentRound > 1
+                                  ? "bg-indigo-50 text-indigo-700 border-indigo-200 font-semibold"
+                                  : ""
+                              }`}
+                            >
+                              {getRoundLabel(item.currentRound)}
+                            </Badge>
+                            {item.currentRound > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => setHistoryTarget(item)}
+                                className="text-[10px] text-indigo-600 hover:underline font-medium"
+                              >
+                                {item.currentRound}x handover
+                              </button>
+                            )}
+                          </div>
                         </TableCell>
 
                         <TableCell className="min-w-[180px]">
@@ -1093,9 +1285,31 @@ export default function LabTestPage() {
                                   Note: {item.resultNote}
                                 </p>
                               )}
+                              {prevSummary && (
+                                <div className="text-[11px] text-rose-800 bg-rose-50/60 border border-rose-200 rounded px-2 py-1 leading-snug">
+                                  <span className="font-semibold">
+                                    Retest dari {getRoundLabel(prevSummary.round)}:
+                                  </span>{" "}
+                                  {prevSummary.retestNote
+                                    ? `"${prevSummary.retestNote}"`
+                                    : "Lihat History"}
+                                </div>
+                              )}
                             </div>
                           ) : (
-                            <span className="text-xs text-slate-400">Menunggu CE serah ke Lab</span>
+                            <div className="space-y-1">
+                              <span className="text-xs text-slate-400">Menunggu CE serah ke Lab</span>
+                              {prevSummary && (
+                                <div className="text-[11px] text-rose-800 bg-rose-50/60 border border-rose-200 rounded px-2 py-1 leading-snug">
+                                  <span className="font-semibold">
+                                    Retest dari {getRoundLabel(prevSummary.round)}:
+                                  </span>{" "}
+                                  {prevSummary.retestNote
+                                    ? `"${prevSummary.retestNote}"`
+                                    : "Lihat History"}
+                                </div>
+                              )}
+                            </div>
                           )}
                         </TableCell>
 
@@ -1105,12 +1319,11 @@ export default function LabTestPage() {
                             {canManage && isEligibleForHandover && (
                               <Button
                                 size="sm"
-                                variant="outline"
                                 onClick={() => openHandoverModal([item])}
-                                className="h-8 gap-1 text-xs border-blue-300 text-blue-700 hover:bg-blue-50"
+                                className="h-8 gap-1 text-xs bg-blue-600 hover:bg-blue-700 text-white"
                               >
                                 <Send className="w-3.5 h-3.5" />
-                                Serahkan Retest
+                                Handover Retest
                               </Button>
                             )}
 
@@ -1318,7 +1531,16 @@ export default function LabTestPage() {
                         </TableCell>
 
                         <TableCell className="text-xs max-w-[280px]">
-                          {noteChanged ? (
+                          {h.action === "HANDED_OVER" && h.previousNote ? (
+                            <div className="space-y-1">
+                              <div className="text-rose-700 bg-rose-50/70 px-1.5 py-0.5 rounded">
+                                Alasan Retest Sebelumnya: {h.previousNote}
+                              </div>
+                              <div className="font-medium text-indigo-900 bg-indigo-50/70 px-1.5 py-0.5 rounded">
+                                Detail Handover Baru: {h.newNote || "-"}
+                              </div>
+                            </div>
+                          ) : noteChanged ? (
                             <div className="space-y-1">
                               <div className="line-through text-slate-400">
                                 Lama: {h.previousNote}
@@ -1449,6 +1671,34 @@ export default function LabTestPage() {
               </Select>
             </div>
 
+            {/* Quick-Fill Chips when Model + Stage already has RETEST items */}
+            {createMatchAnalysis.retestCandidates.length > 0 && (
+              <div className="rounded-md border border-indigo-200 bg-indigo-50/70 p-2.5 space-y-1.5">
+                <div className="text-[11px] font-semibold text-indigo-900 flex items-center gap-1.5">
+                  <RotateCcw className="w-3.5 h-3.5 text-indigo-600" />
+                  Tersedia item berstatus RETEST untuk {createModel.trim().toUpperCase()} ({createStage}) — klik untuk handover ulang:
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {createMatchAnalysis.retestCandidates.map((cand) => (
+                    <Button
+                      key={cand.id}
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => applyRetestCandidate(cand)}
+                      className="h-7 px-2 text-[11px] bg-white border-indigo-300 text-indigo-800 hover:bg-indigo-100 gap-1"
+                    >
+                      <span>Size {cand.size}</span>
+                      <span className="text-muted-foreground">• Qty {cand.qty}</span>
+                      <span className="font-semibold text-indigo-700">
+                        → {getRoundLabel(cand.currentRound + 1)}
+                      </span>
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Dynamic Size & Jumlah Rows */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
@@ -1473,47 +1723,92 @@ export default function LabTestPage() {
               </div>
 
               <div className="space-y-2">
-                {sizeRows.map((row, idx) => (
-                  <div key={row.id} className="flex items-center gap-2">
-                    <div className="flex-1">
-                      <Input
-                        placeholder={
-                          idx === 0 ? "Size (Contoh: 8 atau 9T)" : `Size #${idx + 1}`
-                        }
-                        value={row.size}
-                        onChange={(e) => updateSizeRow(row.id, "size", e.target.value)}
-                        className="uppercase font-mono h-9"
-                        required
-                      />
-                    </div>
-                    <div className="w-24">
-                      <Input
-                        type="number"
-                        min={1}
-                        step={1}
-                        placeholder="Jumlah"
-                        value={row.qty}
-                        onChange={(e) => updateSizeRow(row.id, "qty", e.target.value)}
-                        className="font-mono h-9 text-center"
-                        title="Jumlah pasang / pcs"
-                        required
-                      />
-                    </div>
-                    {(createStage === "EXTREME" || createStage === "OTHER") &&
-                      sizeRows.length > 1 && (
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="ghost"
-                          onClick={() => removeSizeRow(row.id)}
-                          className="h-9 w-9 text-slate-400 hover:text-red-600 hover:bg-red-50 shrink-0"
-                          title="Hapus baris ini"
-                        >
-                          <X className="w-4 h-4" />
-                        </Button>
+                {sizeRows.map((row, idx) => {
+                  const rowMatch = createMatchAnalysis.rowStatuses[row.id]
+                  return (
+                    <div key={row.id} className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <div className="flex-1">
+                          <Input
+                            placeholder={
+                              idx === 0 ? "Size (Contoh: 8 atau 9T)" : `Size #${idx + 1}`
+                            }
+                            value={row.size}
+                            onChange={(e) => updateSizeRow(row.id, "size", e.target.value)}
+                            className="uppercase font-mono h-9"
+                            required
+                          />
+                        </div>
+                        <div className="w-24">
+                          <Input
+                            type="number"
+                            min={1}
+                            step={1}
+                            placeholder="Jumlah"
+                            value={row.qty}
+                            onChange={(e) => updateSizeRow(row.id, "qty", e.target.value)}
+                            className="font-mono h-9 text-center"
+                            title="Jumlah pasang / pcs"
+                            required
+                          />
+                        </div>
+                        {(createStage === "EXTREME" || createStage === "OTHER") &&
+                          sizeRows.length > 1 && (
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              onClick={() => removeSizeRow(row.id)}
+                              className="h-9 w-9 text-slate-400 hover:text-red-600 hover:bg-red-50 shrink-0"
+                              title="Hapus baris ini"
+                            >
+                              <X className="w-4 h-4" />
+                            </Button>
+                          )}
+                      </div>
+
+                      {rowMatch?.status === "RETEST_MATCH" && (
+                        <div className="text-[11px] text-indigo-800 bg-indigo-50 border border-indigo-200 rounded px-2 py-1">
+                          <strong>
+                            Handover Ulang → {getRoundLabel(rowMatch.existing.currentRound + 1)}
+                          </strong>{" "}
+                          (Sebelumnya Qty {rowMatch.existing.qty}
+                          {rowMatch.existing.resultNote
+                            ? ` • Note Lab: "${rowMatch.existing.resultNote}"`
+                            : ""}
+                          )
+                        </div>
                       )}
-                  </div>
-                ))}
+
+                      {rowMatch?.status === "STAGE_RETEST_DIFF_SIZE" && (
+                        <div className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded px-2 py-1 flex items-center justify-between gap-2">
+                          <span>
+                            Stage {createStage} model ini berstatus <strong>RETEST</strong> di size{" "}
+                            <strong>{rowMatch.existing.size}</strong>.
+                          </span>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => applyRetestCandidate(rowMatch.existing)}
+                            className="h-6 px-2 text-[10px] bg-white border-amber-300 text-amber-900 hover:bg-amber-100 shrink-0"
+                          >
+                            Gunakan Size {rowMatch.existing.size}
+                          </Button>
+                        </div>
+                      )}
+
+                      {rowMatch?.status === "BLOCKED" && (
+                        <div className="text-[11px] text-rose-800 bg-rose-50 border border-rose-200 rounded px-2 py-1">
+                          Sudah terdaftar (Size <strong>{rowMatch.existing.size}</strong> • Status:{" "}
+                          <strong>{getStatusDisplay(rowMatch.existing.resultStatus)}</strong>).
+                          Handover ulang hanya diizinkan jika hasil Lab berstatus{" "}
+                          <strong>RETEST</strong>.
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
 
               {createStage === "MST" || createStage === "FSR" ? (
@@ -1562,7 +1857,11 @@ export default function LabTestPage() {
                 className="bg-indigo-600 hover:bg-indigo-700 text-white"
               >
                 {isPending && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}
-                Simpan Lab Test
+                {createMatchAnalysis.retestCount > 0 && createMatchAnalysis.newCount > 0
+                  ? "Simpan Lab Test & Retest"
+                  : createMatchAnalysis.retestCount > 0
+                    ? "Simpan Handover Retest"
+                    : "Simpan Lab Test"}
               </Button>
             </DialogFooter>
           </form>
@@ -1588,23 +1887,57 @@ export default function LabTestPage() {
           </DialogHeader>
 
           <form onSubmit={handleConfirmHandover} className="space-y-4">
-            <div className="max-h-44 overflow-y-auto rounded-md border bg-slate-50 p-2.5 space-y-1.5">
+            <div className="max-h-56 overflow-y-auto rounded-md border bg-slate-50 p-2.5 space-y-2">
               {handoverTargets.map((item) => {
                 const nextRound = item.currentRound + 1
+                const qtyVal = handoverQtyMap[item.id] ?? String(item.qty || 1)
                 return (
                   <div
                     key={item.id}
-                    className="flex items-center justify-between text-xs bg-white p-2 rounded border"
+                    className="flex items-start justify-between gap-3 text-xs bg-white p-2.5 rounded border"
                   >
-                    <div className="font-medium">
-                      {item.model}{" "}
-                      <span className="text-muted-foreground">
-                        ({item.stage} • Size {item.size} • Qty {item.qty})
-                      </span>
+                    <div className="space-y-1 flex-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold">{item.model}</span>
+                        <span className="text-muted-foreground">
+                          ({item.stage} • Size {item.size})
+                        </span>
+                        <Badge
+                          variant="outline"
+                          className="font-mono text-[10px] bg-indigo-50 text-indigo-700 border-indigo-200"
+                        >
+                          {getRoundLabel(nextRound)}
+                        </Badge>
+                      </div>
+                      {item.resultNote && (
+                        <div className="text-[11px] text-rose-700 bg-rose-50/70 border border-rose-200 rounded px-2 py-0.5 leading-snug">
+                          Note Lab: &ldquo;{item.resultNote}&rdquo;
+                        </div>
+                      )}
                     </div>
-                    <Badge variant="outline" className="font-mono text-[10px]">
-                      {getRoundLabel(nextRound)}
-                    </Badge>
+                    <div className="flex flex-col items-end gap-0.5 shrink-0">
+                      <Label
+                        htmlFor={`handover-qty-${item.id}`}
+                        className="text-[10px] font-medium text-muted-foreground"
+                      >
+                        Qty
+                      </Label>
+                      <Input
+                        id={`handover-qty-${item.id}`}
+                        type="number"
+                        min={1}
+                        step={1}
+                        value={qtyVal}
+                        onChange={(e) =>
+                          setHandoverQtyMap((prev) => ({
+                            ...prev,
+                            [item.id]: e.target.value,
+                          }))
+                        }
+                        className="w-20 h-8 font-mono text-center text-xs"
+                        required
+                      />
+                    </div>
                   </div>
                 )
               })}
@@ -1715,6 +2048,18 @@ export default function LabTestPage() {
                 <div className="text-muted-foreground">
                   Penerima (CE): <strong>{resultTarget.recipient || "-"}</strong>
                 </div>
+                {(() => {
+                  const prev = getPreviousRoundSummary(resultTarget)
+                  if (!prev) return null
+                  return (
+                    <div className="text-rose-700 bg-rose-50 border border-rose-200 rounded px-2 py-1 mt-1">
+                      <strong>
+                        Catatan Retest sebelumnya ({getRoundLabel(prev.round)}):
+                      </strong>{" "}
+                      {prev.retestNote ? `"${prev.retestNote}"` : "-"}
+                    </div>
+                  )
+                })()}
               </div>
 
               {(resultTarget.resultStatus === "PASS" ||
@@ -1942,14 +2287,29 @@ export default function LabTestPage() {
 
                       {(h.newNote || h.previousNote) && (
                         <div className="bg-white p-2 rounded border space-y-1">
-                          {hasNoteDiff && (
-                            <div className="line-through text-slate-400">
-                              Catatan Lama: {h.previousNote}
-                            </div>
+                          {h.action === "HANDED_OVER" && h.previousNote ? (
+                            <>
+                              <div className="text-rose-700 bg-rose-50/70 px-2 py-1 rounded">
+                                <span className="font-medium">Alasan Retest Sebelumnya:</span>{" "}
+                                {h.previousNote}
+                              </div>
+                              <div className="text-indigo-900 bg-indigo-50/70 px-2 py-1 rounded">
+                                <span className="font-medium">Detail Handover Baru:</span>{" "}
+                                {h.newNote || "-"}
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              {hasNoteDiff && (
+                                <div className="line-through text-slate-400">
+                                  Catatan Lama: {h.previousNote}
+                                </div>
+                              )}
+                              <div className="text-slate-800">
+                                <span className="font-medium">Catatan:</span> {h.newNote || "-"}
+                              </div>
+                            </>
                           )}
-                          <div className="text-slate-800">
-                            <span className="font-medium">Catatan:</span> {h.newNote || "-"}
-                          </div>
                         </div>
                       )}
 

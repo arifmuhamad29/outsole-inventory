@@ -1,15 +1,29 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import prisma from "@/lib/prisma"
-import { notFound } from "next/navigation"
+import { notFound, redirect } from "next/navigation"
 import { format } from "date-fns"
 import { PrintButton } from "./print-button"
+import { getLiveSessionUser } from "@/lib/auth-guard"
+import { hasAnyPermission } from "@/lib/permissions"
 
 interface PageProps {
   params: Promise<{ id: string }>
 }
 
 export default async function PrintHandoverPage({ params }: PageProps) {
+  const liveUser = await getLiveSessionUser()
+  if (
+    !liveUser ||
+    !hasAnyPermission(liveUser.role, liveUser.permissions, [
+      "VIEW_HANDOVER",
+      "CREATE_HANDOVER",
+      "DELETE_HANDOVER",
+    ])
+  ) {
+    redirect("/")
+  }
+
   const resolvedParams = await params;
   const handover = await prisma.handover.findUnique({
     where: { id: resolvedParams.id },
