@@ -339,7 +339,7 @@ export async function getLabTestDataAction(): Promise<{
             orderBy: { createdAt: "desc" },
           },
         },
-        orderBy: [{ updatedAt: "desc" }],
+        orderBy: [{ submittedAt: "desc" }, { updatedAt: "desc" }],
       }),
       prisma.labTestHistory.findMany({
         include: {

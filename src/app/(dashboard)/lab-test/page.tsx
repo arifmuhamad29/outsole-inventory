@@ -24,6 +24,7 @@ import {
   AlertTriangle,
   Calendar,
   User,
+  ArrowUpDown,
 } from "lucide-react"
 import {
   getLabTestDataAction,
@@ -106,6 +107,84 @@ const HISTORY_ACTION_FILTER_LABELS: Record<string, string> = {
   RESULT_RETEST: "Hasil RETEST",
   RESULT_REVISED: "Revisi Lab / Hasil",
   INFO_UPDATED: "Edit Data Item",
+}
+
+type LabSortOption =
+  | "SUBMITTED_DESC"
+  | "SUBMITTED_ASC"
+  | "LAB_DATE_DESC"
+  | "RESULT_DATE_DESC"
+  | "MODEL_ASC"
+  | "UPDATED_DESC"
+
+const SORT_BY_LABELS: Record<LabSortOption, string> = {
+  SUBMITTED_DESC: "Tgl Serah Terbaru",
+  SUBMITTED_ASC: "Tgl Serah Terlama",
+  LAB_DATE_DESC: "Tgl Masuk Lab Terbaru",
+  RESULT_DATE_DESC: "Tgl Hasil Terbaru",
+  MODEL_ASC: "Model (A–Z)",
+  UPDATED_DESC: "Terakhir Diupdate",
+}
+
+function toTimestamp(iso: string | null | undefined): number {
+  if (!iso) return 0
+  const t = new Date(iso).getTime()
+  return isNaN(t) ? 0 : t
+}
+
+function toWibDayKey(iso: string | null | undefined): string {
+  if (!iso) return ""
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return ""
+  return d.toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" })
+}
+
+function compareSubmittedDesc(a: LabTestRecord, b: LabTestRecord): number {
+  const dayA = toWibDayKey(a.submittedAt || a.createdAt)
+  const dayB = toWibDayKey(b.submittedAt || b.createdAt)
+  if (dayA !== dayB) return dayB.localeCompare(dayA)
+  return toTimestamp(b.updatedAt) - toTimestamp(a.updatedAt)
+}
+
+function sortLabTestItems(
+  list: LabTestRecord[],
+  sortBy: LabSortOption
+): LabTestRecord[] {
+  return [...list].sort((a, b) => {
+    switch (sortBy) {
+      case "SUBMITTED_DESC":
+        return compareSubmittedDesc(a, b)
+      case "SUBMITTED_ASC": {
+        const dayA = toWibDayKey(a.submittedAt || a.createdAt)
+        const dayB = toWibDayKey(b.submittedAt || b.createdAt)
+        if (dayA !== dayB) return dayA.localeCompare(dayB)
+        return toTimestamp(a.updatedAt) - toTimestamp(b.updatedAt)
+      }
+      case "LAB_DATE_DESC": {
+        const labA = toWibDayKey(a.labSubmittedAt)
+        const labB = toWibDayKey(b.labSubmittedAt)
+        if (Boolean(labA) !== Boolean(labB)) return labB ? 1 : -1
+        if (labA !== labB) return labB.localeCompare(labA)
+        return compareSubmittedDesc(a, b)
+      }
+      case "RESULT_DATE_DESC": {
+        const resA = toWibDayKey(a.resultAt)
+        const resB = toWibDayKey(b.resultAt)
+        if (Boolean(resA) !== Boolean(resB)) return resB ? 1 : -1
+        if (resA !== resB) return resB.localeCompare(resA)
+        return compareSubmittedDesc(a, b)
+      }
+      case "MODEL_ASC": {
+        const modelCmp = a.model.localeCompare(b.model)
+        if (modelCmp !== 0) return modelCmp
+        const stageCmp = a.stage.localeCompare(b.stage)
+        if (stageCmp !== 0) return stageCmp
+        return a.size.localeCompare(b.size)
+      }
+      case "UPDATED_DESC":
+        return toTimestamp(b.updatedAt) - toTimestamp(a.updatedAt)
+    }
+  })
 }
 
 function getRowAccentClass(resultStatus: string): string {
@@ -320,6 +399,7 @@ export default function LabTestPage() {
   const [searchQuery, setSearchQuery] = useState("")
   const [stageFilter, setStageFilter] = useState("ALL")
   const [statusFilter, setStatusFilter] = useState("ALL")
+  const [sortBy, setSortBy] = useState<LabSortOption>("SUBMITTED_DESC")
 
   // History Tab Filters
   const [historySearch, setHistorySearch] = useState("")
@@ -406,10 +486,10 @@ export default function LabTestPage() {
     return { total, atCe, onTest, retest, pass }
   }, [items])
 
-  // Filtered Tracking Items
+  // Filtered & Sorted Tracking Items
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    return items.filter((item) => {
+    const filtered = items.filter((item) => {
       if (stageFilter !== "ALL" && item.stage !== stageFilter) return false
       if (statusFilter === "PENDING" && item.resultStatus !== "PENDING") return false
       if (statusFilter === "ON_TEST" && item.resultStatus !== "ON_TEST") return false
@@ -429,7 +509,8 @@ export default function LabTestPage() {
         (item.resultByName || "").toLowerCase().includes(q)
       )
     })
-  }, [items, searchQuery, stageFilter, statusFilter])
+    return sortLabTestItems(filtered, sortBy)
+  }, [items, searchQuery, stageFilter, statusFilter, sortBy])
 
   // Eligible items for Retest handover from Dev to CE
   const eligibleFilteredIds = useMemo(
@@ -806,7 +887,7 @@ export default function LabTestPage() {
       return
     }
 
-    const trackingRows = items.map((item) => {
+    const trackingRows = sortLabTestItems(items, sortBy).map((item) => {
       const prev = getPreviousRoundSummary(item)
       return {
         Model: item.model,
@@ -1107,6 +1188,30 @@ export default function LabTestPage() {
                   <SelectItem value="ON_TEST">On Test (Di Lab)</SelectItem>
                   <SelectItem value="RETEST">Perlu Retest</SelectItem>
                   <SelectItem value="PASS">PASS</SelectItem>
+                </SelectContent>
+              </Select>
+
+              <Select
+                value={sortBy}
+                onValueChange={(val) => {
+                  if (val && val in SORT_BY_LABELS) {
+                    setSortBy(val as LabSortOption)
+                  }
+                }}
+              >
+                <SelectTrigger className="h-9 w-full sm:w-[205px]">
+                  <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0 mr-1" />
+                  <SelectValue placeholder="Urutkan">
+                    {SORT_BY_LABELS[sortBy]}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="SUBMITTED_DESC">Tgl Serah Terbaru</SelectItem>
+                  <SelectItem value="SUBMITTED_ASC">Tgl Serah Terlama</SelectItem>
+                  <SelectItem value="LAB_DATE_DESC">Tgl Masuk Lab Terbaru</SelectItem>
+                  <SelectItem value="RESULT_DATE_DESC">Tgl Hasil Terbaru</SelectItem>
+                  <SelectItem value="MODEL_ASC">Model (A–Z)</SelectItem>
+                  <SelectItem value="UPDATED_DESC">Terakhir Diupdate</SelectItem>
                 </SelectContent>
               </Select>
             </div>
