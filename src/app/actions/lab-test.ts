@@ -805,6 +805,14 @@ export async function updateLabTestResultAction(input: {
       return { success: false, message: "Data Lab Test tidak ditemukan." }
     }
 
+    if (labTest.resultStatus === "RETEST" && !authCtx.capabilities.isSuperAdmin) {
+      return {
+        success: false,
+        message:
+          "Status item sedang RETEST dan menunggu penyerahan part pengganti dari Development. Anda hanya dapat melihat history hingga part baru diserahkan.",
+      }
+    }
+
     const now = new Date()
     const existingLabDateStr = labTest.labSubmittedAt ? toWibYyyyMmDd(labTest.labSubmittedAt) : ""
     const effectiveLabDateStr = (input.labSubmittedDate || "").trim() || existingLabDateStr

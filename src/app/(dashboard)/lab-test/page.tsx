@@ -786,6 +786,13 @@ export default function LabTestPage() {
   }
 
   const openResultModal = (item: LabTestRecord) => {
+    if (item.resultStatus === "RETEST" && !capabilities?.isSuperAdmin) {
+      toast.info("Menunggu Part dari Development", {
+        description:
+          "Item berstatus RETEST tidak dapat diedit sampai Development menyerahkan part pengganti.",
+      })
+      return
+    }
     setResultTarget(item)
     setResultLabDate(
       item.labSubmittedAt ? toWibInputDate(item.labSubmittedAt) : getTodayWibInputValue()
@@ -1247,6 +1254,8 @@ export default function LabTestPage() {
               ) : (
                 filteredItems.map((item) => {
                   const isEligibleForHandover = item.resultStatus === "RETEST"
+                  const canEditResultForItem =
+                    canUpdateResult && (item.resultStatus !== "RETEST" || isSuperAdmin)
                   const isChecked = selectedIds.includes(item.id)
                   const prevSummary = getPreviousRoundSummary(item)
                   const rowAccentClass = getRowAccentClass(item.resultStatus)
@@ -1415,7 +1424,7 @@ export default function LabTestPage() {
                             Handover Retest
                           </Button>
                         )}
-                        {canUpdateResult && (
+                        {canEditResultForItem && (
                           <Button
                             size="sm"
                             variant={
@@ -1439,6 +1448,12 @@ export default function LabTestPage() {
                                 ? "Input Hasil"
                                 : "Tgl ke Lab"}
                           </Button>
+                        )}
+                        {canUpdateResult && !canEditResultForItem && (
+                          <span className="inline-flex items-center gap-1 h-8 px-2.5 rounded-md bg-orange-50 text-orange-700 border border-orange-200 text-xs font-medium">
+                            <Clock className="w-3.5 h-3.5 shrink-0" />
+                            Menunggu Part Dev
+                          </span>
                         )}
                         <Button
                           size="sm"
@@ -1537,6 +1552,8 @@ export default function LabTestPage() {
                   ) : (
                     filteredItems.map((item) => {
                       const isEligibleForHandover = item.resultStatus === "RETEST"
+                      const canEditResultForItem =
+                        canUpdateResult && (item.resultStatus !== "RETEST" || isSuperAdmin)
                       const isChecked = selectedIds.includes(item.id)
                       const prevSummary = getPreviousRoundSummary(item)
                       const rowAccentClass = getRowAccentClass(item.resultStatus)
@@ -1834,8 +1851,8 @@ export default function LabTestPage() {
                                 </Button>
                               )}
 
-                              {/* Akun Lab: Set/Edit Lab Date & Result */}
-                              {canUpdateResult && (
+                              {/* Akun Lab: Set/Edit Lab Date & Result (locked while RETEST for non-SuperAdmin) */}
+                              {canEditResultForItem && (
                                 <Button
                                   size="sm"
                                   variant={
@@ -1860,8 +1877,16 @@ export default function LabTestPage() {
                                       : "Tgl ke Lab"}
                                 </Button>
                               )}
+                              {canUpdateResult && !canEditResultForItem && (
+                                <span className="inline-flex items-center gap-1 h-8 px-2.5 rounded-md bg-orange-50 text-orange-700 border border-orange-200 text-xs font-medium">
+                                  <Clock className="w-3.5 h-3.5 shrink-0" />
+                                  Menunggu Part Dev
+                                </span>
+                              )}
 
-                              <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5" />
+                              {((canManage && isEligibleForHandover) || canUpdateResult) && (
+                                <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5" />
+                              )}
 
                               {/* Item History Button (All Viewers) */}
                               <Button
