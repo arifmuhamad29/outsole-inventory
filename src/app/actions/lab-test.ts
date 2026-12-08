@@ -1,5 +1,6 @@
 "use server"
 
+import { randomUUID } from "crypto"
 import { auth } from "@/lib/auth"
 import prisma from "@/lib/prisma"
 import type { LabTest, Prisma } from "@prisma/client"
@@ -142,25 +143,22 @@ function composeCeHandoverHistoryNote(params: {
   return params.note ? `${prefix} ${params.note}` : prefix
 }
 
-async function executeRetestHandoverTx(
-  tx: Prisma.TransactionClient,
-  params: {
-    existing: LabTest
-    qty: number
-    handoverDate: Date
-    formattedDate: string
-    recipient: string | null
-    handoverNote: string | null
-    actor: { id: string; name: string; username: string; role: string }
-    now: Date
-  }
-) {
+function buildRetestHandoverOperation(params: {
+  existing: LabTest
+  qty: number
+  handoverDate: Date
+  formattedDate: string
+  recipient: string | null
+  handoverNote: string | null
+  actor: { id: string; name: string; username: string; role: string }
+  now: Date
+}): Prisma.PrismaPromise<unknown> {
   const { existing, qty, handoverDate, formattedDate, recipient, handoverNote, actor, now } =
     params
   const nextRound = existing.currentRound + 1
   const finalRecipient = recipient ?? existing.recipient
 
-  await tx.labTest.update({
+  return prisma.labTest.update({
     where: { id: existing.id },
     data: {
       qty,
@@ -179,28 +177,26 @@ async function executeRetestHandoverTx(
       resultById: null,
       resultByName: null,
       resultNote: null,
-    },
-  })
-
-  await tx.labTestHistory.create({
-    data: {
-      labTestId: existing.id,
-      round: nextRound,
-      action: "HANDED_OVER",
-      previousStatus: "RETEST",
-      newStatus: "PENDING",
-      previousNote: existing.resultNote,
-      newNote: composeCeHandoverHistoryNote({
-        qty,
-        formattedDate,
-        recipient: finalRecipient,
-        note: handoverNote,
-      }),
-      actorId: actor.id,
-      actorName: actor.name,
-      actorUsername: actor.username,
-      actorRole: actor.role,
-      createdAt: now,
+      histories: {
+        create: {
+          round: nextRound,
+          action: "HANDED_OVER",
+          previousStatus: "RETEST",
+          newStatus: "PENDING",
+          previousNote: existing.resultNote,
+          newNote: composeCeHandoverHistoryNote({
+            qty,
+            formattedDate,
+            recipient: finalRecipient,
+            note: handoverNote,
+          }),
+          actorId: actor.id,
+          actorName: actor.name,
+          actorUsername: actor.username,
+          actorRole: actor.role,
+          createdAt: now,
+        },
+      },
     },
   })
 }
@@ -586,28 +582,33 @@ export async function createLabTestAction(input: {
 
     const { user } = authCtx
 
-    await prisma.$transaction(async (tx) => {
+    const operations: Prisma.PrismaPromise<unknown>[] = []
+
+    if (entriesToCreate.length > 0) {
+      const labTestRows: Prisma.LabTestCreateManyInput[] = []
+      const historyRows: Prisma.LabTestHistoryCreateManyInput[] = []
+
       for (const entry of entriesToCreate) {
-        const created = await tx.labTest.create({
-          data: {
-            model: cleanModel,
-            stage: cleanStage,
-            size: entry.size,
-            qty: entry.qty,
-            currentRound: 1,
-            handoverStatus: "AT_CE",
-            resultStatus: "PENDING",
-            submittedAt: resolvedDate.date,
-            submittedById: user.id,
-            submittedByName: user.name,
-            recipient: cleanRecipient,
-            handoverNote: cleanNote,
-            labSubmittedAt: null,
-            labSubmittedById: null,
-            labSubmittedByName: null,
-            createdById: user.id,
-            createdByName: user.name,
-          },
+        const labTestId = randomUUID()
+        labTestRows.push({
+          id: labTestId,
+          model: cleanModel,
+          stage: cleanStage,
+          size: entry.size,
+          qty: entry.qty,
+          currentRound: 1,
+          handoverStatus: "AT_CE",
+          resultStatus: "PENDING",
+          submittedAt: resolvedDate.date,
+          submittedById: user.id,
+          submittedByName: user.name,
+          recipient: cleanRecipient,
+          handoverNote: cleanNote,
+          labSubmittedAt: null,
+          labSubmittedById: null,
+          labSubmittedByName: null,
+          createdById: user.id,
+          createdByName: user.name,
         })
 
         const createdNote = composeCeHandoverHistoryNote({
@@ -617,26 +618,29 @@ export async function createLabTestAction(input: {
           note: cleanNote,
         })
 
-        await tx.labTestHistory.create({
-          data: {
-            labTestId: created.id,
-            round: 1,
-            action: "CREATED",
-            previousStatus: null,
-            newStatus: "PENDING",
-            previousNote: null,
-            newNote: createdNote,
-            actorId: user.id,
-            actorName: user.name,
-            actorUsername: user.username,
-            actorRole: user.role,
-            createdAt: now,
-          },
+        historyRows.push({
+          labTestId,
+          round: 1,
+          action: "CREATED",
+          previousStatus: null,
+          newStatus: "PENDING",
+          previousNote: null,
+          newNote: createdNote,
+          actorId: user.id,
+          actorName: user.name,
+          actorUsername: user.username,
+          actorRole: user.role,
+          createdAt: now,
         })
       }
 
-      for (const retestItem of entriesToRetest) {
-        await executeRetestHandoverTx(tx, {
+      operations.push(prisma.labTest.createMany({ data: labTestRows }))
+      operations.push(prisma.labTestHistory.createMany({ data: historyRows }))
+    }
+
+    for (const retestItem of entriesToRetest) {
+      operations.push(
+        buildRetestHandoverOperation({
           existing: retestItem.existing,
           qty: retestItem.qty,
           handoverDate: resolvedDate.date,
@@ -646,8 +650,12 @@ export async function createLabTestAction(input: {
           actor: user,
           now,
         })
-      }
-    })
+      )
+    }
+
+    if (operations.length > 0) {
+      await prisma.$transaction(operations)
+    }
 
     revalidatePath("/lab-test")
 
@@ -736,21 +744,21 @@ export async function handoverToLabAction(input: {
     }
     const { user } = authCtx
 
-    await prisma.$transaction(async (tx) => {
-      for (const item of items) {
-        const reqQty = qtyById.get(item.id) || item.qty || 1
-        await executeRetestHandoverTx(tx, {
-          existing: item,
-          qty: reqQty,
-          handoverDate: resolvedHandover.date,
-          formattedDate: resolvedHandover.formattedDate,
-          recipient: cleanRecipient,
-          handoverNote: cleanNote,
-          actor: user,
-          now,
-        })
-      }
+    const operations = items.map((item) => {
+      const reqQty = qtyById.get(item.id) || item.qty || 1
+      return buildRetestHandoverOperation({
+        existing: item,
+        qty: reqQty,
+        handoverDate: resolvedHandover.date,
+        formattedDate: resolvedHandover.formattedDate,
+        recipient: cleanRecipient,
+        handoverNote: cleanNote,
+        actor: user,
+        now,
+      })
     })
+
+    await prisma.$transaction(operations)
 
     revalidatePath("/lab-test")
     return {
@@ -912,42 +920,38 @@ export async function updateLabTestResultAction(input: {
           : newTags.join(" ")
         : trimmedNote || null
 
-    await prisma.$transaction(async (tx) => {
-      await tx.labTest.update({
-        where: { id: labTest.id },
-        data: {
-          handoverStatus: "AT_LAB",
-          ...(shouldUpdateLabSubmit
-            ? {
-                labSubmittedAt: resolvedLabDate.date,
-                labSubmittedById: user.id,
-                labSubmittedByName: user.name,
-              }
-            : {}),
-          resultStatus: input.result,
-          resultNote: trimmedNote || null,
-          resultAt: finalResultAt,
-          resultById: isFinalResult ? user.id : null,
-          resultByName: isFinalResult ? user.name : null,
+    await prisma.labTest.update({
+      where: { id: labTest.id },
+      data: {
+        handoverStatus: "AT_LAB",
+        ...(shouldUpdateLabSubmit
+          ? {
+              labSubmittedAt: resolvedLabDate.date,
+              labSubmittedById: user.id,
+              labSubmittedByName: user.name,
+            }
+          : {}),
+        resultStatus: input.result,
+        resultNote: trimmedNote || null,
+        resultAt: finalResultAt,
+        resultById: isFinalResult ? user.id : null,
+        resultByName: isFinalResult ? user.name : null,
+        histories: {
+          create: {
+            round: labTest.currentRound,
+            action: actionName,
+            previousStatus: labTest.resultStatus,
+            newStatus: input.result,
+            previousNote: historyPreviousNote,
+            newNote: historyNewNote,
+            actorId: user.id,
+            actorName: user.name,
+            actorUsername: user.username,
+            actorRole: user.role,
+            createdAt: now,
+          },
         },
-      })
-
-      await tx.labTestHistory.create({
-        data: {
-          labTestId: labTest.id,
-          round: labTest.currentRound,
-          action: actionName,
-          previousStatus: labTest.resultStatus,
-          newStatus: input.result,
-          previousNote: historyPreviousNote,
-          newNote: historyNewNote,
-          actorId: user.id,
-          actorName: user.name,
-          actorUsername: user.username,
-          actorRole: user.role,
-          createdAt: now,
-        },
-      })
+      },
     })
 
     revalidatePath("/lab-test")
@@ -1101,35 +1105,31 @@ export async function updateLabTestMetadataAction(input: {
     const oldInfo = oldParts.join(" | ")
     const newInfo = newParts.join(" | ")
 
-    await prisma.$transaction(async (tx) => {
-      await tx.labTest.update({
-        where: { id: existing.id },
-        data: {
-          model: cleanModel,
-          stage: cleanStage,
-          size: cleanSize,
-          qty: cleanQty,
-          recipient: cleanRecipient,
-          ...(updatedSubmittedAt ? { submittedAt: updatedSubmittedAt } : {}),
+    await prisma.labTest.update({
+      where: { id: existing.id },
+      data: {
+        model: cleanModel,
+        stage: cleanStage,
+        size: cleanSize,
+        qty: cleanQty,
+        recipient: cleanRecipient,
+        ...(updatedSubmittedAt ? { submittedAt: updatedSubmittedAt } : {}),
+        histories: {
+          create: {
+            round: existing.currentRound,
+            action: "INFO_UPDATED",
+            previousStatus: existing.resultStatus,
+            newStatus: existing.resultStatus,
+            previousNote: oldInfo,
+            newNote: newInfo,
+            actorId: user.id,
+            actorName: user.name,
+            actorUsername: user.username,
+            actorRole: user.role,
+            createdAt: now,
+          },
         },
-      })
-
-      await tx.labTestHistory.create({
-        data: {
-          labTestId: existing.id,
-          round: existing.currentRound,
-          action: "INFO_UPDATED",
-          previousStatus: existing.resultStatus,
-          newStatus: existing.resultStatus,
-          previousNote: oldInfo,
-          newNote: newInfo,
-          actorId: user.id,
-          actorName: user.name,
-          actorUsername: user.username,
-          actorRole: user.role,
-          createdAt: now,
-        },
-      })
+      },
     })
 
     revalidatePath("/lab-test")
