@@ -7,7 +7,10 @@
     "build": "prisma db push --accept-data-loss && prisma generate && next build",
     "start": "next start",
     "postinstall": "prisma generate",
-    "lint": "eslint"
+    "lint": "eslint",
+    "rust:dev": "cargo run --bin local-server",
+    "rust:test": "cargo test",
+    "rust:check": "cargo clippy --all-targets -- -D warnings"
   },
   "dependencies": {
     "@base-ui/react": "^1.5.0",

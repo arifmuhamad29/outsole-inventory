@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/api/rust/:path*",
+      "destination": "/api/rust"
+    }
+  ],
+  "functions": {
+    "api/rust.rs": {
+      "maxDuration": 30
+    }
+  }
+}
+
