@@ -9,7 +9,7 @@ import { LayoutDashboard, PackagePlus, ScanBarcode, ArrowRightLeft, ClipboardLis
 import { cn } from "@/lib/utils"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Button } from "@/components/ui/button"
-import { NotificationBell } from "@/components/NotificationBell"
+import { NotificationBell, NotificationProvider } from "@/components/NotificationBell"
 import { AiAssistantWidget } from "@/components/ai/ai-assistant-widget"
 import { canAccessRoute } from "@/lib/permissions"
 
@@ -80,7 +80,8 @@ export function DashboardLayout({
   }
 
   return (
-    <div className="flex min-h-screen flex-col lg:flex-row bg-gray-50 dark:bg-gray-900 print:bg-white print:text-black">
+    <NotificationProvider>
+      <div className="flex min-h-screen flex-col lg:flex-row bg-gray-50 dark:bg-gray-900 print:bg-white print:text-black">
       
       {/* Mobile Header & Collapsible Menu */}
       <div className="flex flex-col lg:hidden w-full bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 print:hidden">
@@ -94,7 +95,7 @@ export function DashboardLayout({
                   by : Arif Setiawan
                 </span>
                 <span className="px-1.5 py-0.5 rounded-md bg-primary/10 text-primary text-[9px] font-mono font-semibold border border-primary/20 shadow-sm leading-none">
-                  v2.4.0
+                  v2.4.1
                 </span>
               </div>
             </div>
@@ -164,7 +165,7 @@ export function DashboardLayout({
                 by : Arif Setiawan
               </span>
               <span className="px-1.5 py-0.5 rounded-md bg-primary/10 text-primary text-[9px] font-mono font-semibold border border-primary/20 shadow-sm leading-none">
-                v2.4.0
+                v2.4.1
               </span>
             </div>
           </div>
@@ -239,6 +240,7 @@ export function DashboardLayout({
         </div>
       </main>
       <AiAssistantWidget isSuperAdmin={role === "SUPER_ADMIN"} />
-    </div>
+      </div>
+    </NotificationProvider>
   )
 }

@@ -87,6 +87,7 @@ model Outsole {
   @@index([color])
   @@index([size])
   @@index([stock])
+  @@index([isActive, updatedAt(sort: Desc)])
 }
 
 model Transaction {
@@ -110,6 +111,7 @@ model Transaction {
   @@index([userId])
   @@index([type])
   @@index([createdAt])
+  @@index([outsoleId, type, createdAt(sort: Desc)])
 }
 
 model AuditLog {
@@ -463,6 +465,7 @@ model LabTest {
   @@index([handoverStatus])
   @@index([resultStatus])
   @@index([updatedAt])
+  @@index([submittedAt(sort: Desc), updatedAt(sort: Desc)])
 }
 
 model LabTestHistory {
@@ -484,6 +487,7 @@ model LabTestHistory {
   @@index([labTestId])
   @@index([action])
   @@index([createdAt])
+  @@index([labTestId, createdAt(sort: Desc)])
 }
 
 

@@ -1,3 +1,4 @@
+import { cache } from "react"
 import { auth } from "@/lib/auth"
 import prisma from "@/lib/prisma"
 import { hasAnyPermission, hasPermission, type PermissionId } from "@/lib/permissions"
@@ -11,7 +12,7 @@ export type LiveSessionUser = {
   sessionVersion: number
 }
 
-export async function getLiveSessionUser(): Promise<LiveSessionUser | null> {
+export const getLiveSessionUser = cache(async (): Promise<LiveSessionUser | null> => {
   const session = await auth()
   if (!session?.user?.id) {
     return null
@@ -49,7 +50,7 @@ export async function getLiveSessionUser(): Promise<LiveSessionUser | null> {
     permissions: user.permissions || [],
     sessionVersion: user.sessionVersion,
   }
-}
+})
 
 export async function requirePermission(
   required: PermissionId | readonly PermissionId[]
@@ -75,4 +76,3 @@ export async function requirePermission(
 
   return { ok: true, user }
 }
-

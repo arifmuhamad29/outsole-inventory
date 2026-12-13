@@ -1,7 +1,6 @@
 "use server";
 
 import prisma from "@/lib/prisma";
-import { revalidatePath } from "next/cache";
 
 /**
  * Creates a notification record in the database.
@@ -16,8 +15,6 @@ export async function createNotification(
     await prisma.notification.create({
       data: { title, message, type },
     });
-    // Revalidate layout so the bell updates across the app
-    revalidatePath("/", "layout");
   } catch (error) {
     // Notification creation should never block main operations
     console.error("Failed to create notification:", error);
@@ -48,7 +45,6 @@ export async function markAsRead(id: string) {
       where: { id },
       data: { isRead: true },
     });
-    revalidatePath("/", "layout");
   } catch (error) {
     console.error("Failed to mark notification as read:", error);
   }
@@ -63,7 +59,6 @@ export async function markAllAsRead() {
       where: { isRead: false },
       data: { isRead: true },
     });
-    revalidatePath("/", "layout");
   } catch (error) {
     console.error("Failed to mark all notifications as read:", error);
   }

@@ -1,7 +1,7 @@
 "use server"
 
 import { randomUUID } from "crypto"
-import { auth } from "@/lib/auth"
+import { getLiveSessionUser } from "@/lib/auth-guard"
 import prisma from "@/lib/prisma"
 import type { LabTest, Prisma } from "@prisma/client"
 import { revalidatePath } from "next/cache"
@@ -201,25 +201,19 @@ function buildRetestHandoverOperation(params: {
   })
 }
 
+export type LabTestInitialData = {
+  success: boolean
+  message?: string
+  items: LabTestRecord[]
+  globalHistories: LabTestHistoryRecord[]
+  modelSuggestions: string[]
+  recipientSuggestions: string[]
+  capabilities: LabTestActorCapabilities | null
+}
+
 async function getAuthenticatedActor() {
-  const session = await auth()
-  if (!session?.user?.id) {
-    return null
-  }
-
-  const user = await prisma.user.findUnique({
-    where: { id: session.user.id },
-    select: {
-      id: true,
-      name: true,
-      username: true,
-      role: true,
-      permissions: true,
-      isDeleted: true,
-    },
-  })
-
-  if (!user || user.isDeleted) {
+  const user = await getLiveSessionUser()
+  if (!user) {
     return null
   }
 
@@ -293,15 +287,7 @@ function serializeHistory(
   }
 }
 
-export async function getLabTestDataAction(): Promise<{
-  success: boolean
-  message?: string
-  items: LabTestRecord[]
-  globalHistories: LabTestHistoryRecord[]
-  modelSuggestions: string[]
-  recipientSuggestions: string[]
-  capabilities: LabTestActorCapabilities | null
-}> {
+export async function getLabTestDataAction(): Promise<LabTestInitialData> {
   try {
     const authCtx = await getAuthenticatedActor()
     if (!authCtx) {
@@ -328,34 +314,14 @@ export async function getLabTestDataAction(): Promise<{
       }
     }
 
-    const [rawItems, rawGlobalHistories, shoeModels, outsoleModels] = await Promise.all([
-      prisma.labTest.findMany({
-        include: {
-          histories: {
-            orderBy: { createdAt: "desc" },
-          },
+    const rawItems = await prisma.labTest.findMany({
+      include: {
+        histories: {
+          orderBy: { createdAt: "desc" },
         },
-        orderBy: [{ submittedAt: "desc" }, { updatedAt: "desc" }],
-      }),
-      prisma.labTestHistory.findMany({
-        include: {
-          labTest: {
-            select: { model: true, size: true, stage: true },
-          },
-        },
-        orderBy: { createdAt: "desc" },
-        take: 300,
-      }),
-      prisma.shoeModel.findMany({
-        select: { name: true },
-        orderBy: { name: "asc" },
-      }),
-      prisma.outsole.findMany({
-        where: { isActive: true },
-        select: { model: true },
-        distinct: ["model"],
-      }),
-    ])
+      },
+      orderBy: [{ submittedAt: "desc" }, { updatedAt: "desc" }],
+    })
 
     const items: LabTestRecord[] = rawItems.map((item) => ({
       id: item.id,
@@ -391,15 +357,12 @@ export async function getLabTestDataAction(): Promise<{
       ),
     }))
 
-    const globalHistories = rawGlobalHistories.map((h) => serializeHistory(h))
+    const globalHistories = items
+      .flatMap((i) => i.histories)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 300)
 
     const suggestionSet = new Set<string>()
-    for (const s of shoeModels) {
-      if (s.name?.trim()) suggestionSet.add(s.name.trim().toUpperCase())
-    }
-    for (const o of outsoleModels) {
-      if (o.model?.trim()) suggestionSet.add(o.model.trim().toUpperCase())
-    }
     const recipientSet = new Set<string>()
     for (const i of rawItems) {
       if (i.model?.trim()) suggestionSet.add(i.model.trim().toUpperCase())
@@ -425,6 +388,40 @@ export async function getLabTestDataAction(): Promise<{
       recipientSuggestions: [],
       capabilities: null,
     }
+  }
+}
+
+export async function getLabTestModelSuggestionsAction(): Promise<string[]> {
+  try {
+    const authCtx = await getAuthenticatedActor()
+    if (!authCtx || !authCtx.capabilities.canView) {
+      return []
+    }
+
+    const [shoeModels, outsoleModels] = await Promise.all([
+      prisma.shoeModel.findMany({
+        select: { name: true },
+        orderBy: { name: "asc" },
+      }),
+      prisma.outsole.findMany({
+        where: { isActive: true },
+        select: { model: true },
+        distinct: ["model"],
+      }),
+    ])
+
+    const suggestionSet = new Set<string>()
+    for (const s of shoeModels) {
+      if (s.name?.trim()) suggestionSet.add(s.name.trim().toUpperCase())
+    }
+    for (const o of outsoleModels) {
+      if (o.model?.trim()) suggestionSet.add(o.model.trim().toUpperCase())
+    }
+
+    return Array.from(suggestionSet).sort()
+  } catch (error) {
+    console.error("Get Lab Test Model Suggestions Error:", error)
+    return []
   }
 }
 

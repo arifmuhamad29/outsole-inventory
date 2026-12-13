@@ -1,49 +1,59 @@
 import { DashboardLayout } from "@/components/layout/dashboard-layout"
 import { AppSessionProvider } from "@/components/providers/session-provider"
 import { auth } from "@/lib/auth"
-import prisma from "@/lib/prisma"
+import { getLiveSessionUser } from "@/lib/auth-guard"
 import { redirect } from "next/navigation"
 import { ZombieCheck } from "@/components/auth/zombie-check"
-
 import { GlobalSearch } from "@/components/GlobalSearch"
 
 export default async function Layout({ children }: { children: React.ReactNode }) {
   const session = await auth()
-  
+
   if (!session || !session.user) {
     redirect("/login")
   }
 
-  let isZombie = false;
-  let liveRole: string | undefined = session.user.role;
-  let livePermissions: string[] = session.user.permissions || [];
-  
-  // CRITICAL SECURITY PATCH: "Live Check" for Zombie Sessions & live RBAC sync
+  let isZombie = false
+  let liveRole: string | undefined = session.user.role
+  let livePermissions: string[] = session.user.permissions || []
+  let liveName = session.user.name
+  let liveUsername = session.user.username
+
+  // Cached per-request live check for zombie sessions & live RBAC sync
   if (session?.user?.id) {
     try {
-      const liveUser = await prisma.user.findUnique({
-        where: { id: session.user.id },
-        select: { id: true, isDeleted: true, sessionVersion: true, role: true, permissions: true }
-      });
-      
-      if (!liveUser || liveUser.isDeleted || liveUser.sessionVersion !== session.user.sessionVersion) {
-        isZombie = true;
+      const liveUser = await getLiveSessionUser()
+      if (!liveUser) {
+        isZombie = true
       } else {
-        liveRole = liveUser.role;
-        livePermissions = liveUser.permissions || [];
+        liveRole = liveUser.role
+        livePermissions = liveUser.permissions
+        liveName = liveUser.name
+        liveUsername = liveUser.username
       }
     } catch (error) {
-      console.error("Session live check failed:", error);
+      console.error("Session live check failed:", error)
     }
   }
 
   if (isZombie) {
     // Redirect to the dedicated API route that has permission to wipe cookies
-    redirect("/api/logout");
+    redirect("/api/logout")
+  }
+
+  const hydratedSession = {
+    ...session,
+    user: {
+      ...session.user,
+      name: liveName,
+      username: liveUsername,
+      role: liveRole ?? session.user.role,
+      permissions: livePermissions,
+    },
   }
 
   return (
-    <AppSessionProvider>
+    <AppSessionProvider session={hydratedSession}>
       <ZombieCheck />
       <DashboardLayout liveRole={liveRole} livePermissions={livePermissions}>
         {children}
@@ -52,4 +62,3 @@ export default async function Layout({ children }: { children: React.ReactNode }
     </AppSessionProvider>
   )
 }
-
