@@ -253,21 +253,22 @@ const searchPurchaseTrackingDeclaration: FunctionDeclaration = {
   },
 }
 
-// Tool 9: Search Color Conform History
+// Tool 9: Search Color Conform History (Grouped by Model + Component + Color)
 const searchColorConformDeclaration: FunctionDeclaration = {
   name: "searchColorConform",
   description:
-    "Mencari data Color Conform History (CFM / konfirmasi warna komponen Midsole, Outsole, Wedge, CR Device ke Project Developer) beserta ringkasan jumlah statusnya.",
+    "Mencari data Color Conform History (CFM / konfirmasi warna komponen Midsole, Outsole, Wedge, CR Device) termasuk yang sudah diajukan maupun yang BELUM diajukan (NOT_SUBMITTED) dari Purchase Tracking, lengkap dengan ringkasan totalnya.",
   parameters: {
     type: SchemaType.OBJECT,
     properties: {
       query: {
         type: SchemaType.STRING,
-        description: "Kata kunci artikel, model, target warna, warna supplier, vendor, project dev, atau feedback.",
+        description: "Kata kunci model, artikel, target warna, vendor/supplier, project dev, atau feedback.",
       },
       status: {
         type: SchemaType.STRING,
-        description: "Status CFM: 'PENDING', 'APPROVED', 'APPROVED_WITH_NOTE', atau 'REJECTED'.",
+        description:
+          "Filter status CFM: 'ALL', 'NOT_SUBMITTED' (belum diajukan), 'SUBMITTED' (sudah ada CFM), 'PENDING', 'APPROVED', 'APPROVED_WITH_NOTE', atau 'REJECTED'.",
       },
       component: {
         type: SchemaType.STRING,
@@ -345,6 +346,59 @@ const searchShoeLastsDeclaration: FunctionDeclaration = {
   },
 }
 
+// Tool 12: Search Audit Logs
+const searchAuditLogsDeclaration: FunctionDeclaration = {
+  name: "searchAuditLogs",
+  description:
+    "Mencari log audit aktivitas sistem (siapa mengubah/menghapus/menambah data apa beserta waktu dan ringkasan perubahannya).",
+  parameters: {
+    type: SchemaType.OBJECT,
+    properties: {
+      query: {
+        type: SchemaType.STRING,
+        description: "Kata kunci pencarian (nama pelaku/user, username, entityName, atau entityId).",
+      },
+      action: {
+        type: SchemaType.STRING,
+        description:
+          "Tipe aksi audit: 'CREATE', 'UPDATE', 'DELETE', 'STOCK_IN', 'STOCK_OUT', 'STOCK_ADJUSTMENT', atau 'STOCK_OPNAME'.",
+      },
+      entityName: {
+        type: SchemaType.STRING,
+        description: "Nama entitas data, misal 'Outsole', 'LabTest', 'Handover', 'User'.",
+      },
+      limit: {
+        type: SchemaType.NUMBER,
+        description: "Jumlah log maksimal (default 15, maksimal 30).",
+      },
+    },
+  },
+}
+
+// Tool 13: Search Stock Opname Sessions
+const searchStockOpnameDeclaration: FunctionDeclaration = {
+  name: "searchStockOpname",
+  description:
+    "Mencari sesi Stock Opname gudang outsole beserta status selesai/berjalan dan selisih stok sistem vs fisik.",
+  parameters: {
+    type: SchemaType.OBJECT,
+    properties: {
+      query: {
+        type: SchemaType.STRING,
+        description: "Kata kunci nama sesi opname atau nama pembuat/petugas.",
+      },
+      onlyWithDifference: {
+        type: SchemaType.BOOLEAN,
+        description: "Set true jika hanya ingin melihat item opname yang memiliki selisih (difference != 0).",
+      },
+      limit: {
+        type: SchemaType.NUMBER,
+        description: "Jumlah sesi maksimal (default 10, maksimal 20).",
+      },
+    },
+  },
+}
+
 const ALL_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   searchOutsolesDeclaration,
   getInventoryOverviewDeclaration,
@@ -357,6 +411,8 @@ const ALL_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   searchColorConformDeclaration,
   searchDevToolingStockDeclaration,
   searchShoeLastsDeclaration,
+  searchAuditLogsDeclaration,
+  searchStockOpnameDeclaration,
 ]
 
 // ============================================================================
@@ -375,7 +431,10 @@ function canUseTool(toolName: string, actor?: AiActorContext): boolean {
     case "getInventoryOverview":
       return true
     case "getRecentTransactions":
+    case "searchAuditLogs":
       return hasPermission(role, permissions, "VIEW_HISTORY")
+    case "searchStockOpname":
+      return hasPermission(role, permissions, "MANAGE_STOCK_OPNAME")
     case "searchHandovers":
       return hasAnyPermission(role, permissions, [
         "VIEW_HANDOVER",
@@ -419,9 +478,38 @@ function getAllowedToolDeclarations(actor?: AiActorContext): FunctionDeclaration
   return ALL_TOOL_DECLARATIONS.filter((decl) => canUseTool(decl.name, actor))
 }
 
+function describeCurrentPage(currentPath?: string): string | null {
+  if (!currentPath || !currentPath.startsWith("/")) return null
+  const clean = currentPath.split("?")[0]
+  const pageMap: Record<string, string> = {
+    "/": "Dashboard Utama",
+    "/inventory": "Inventory Outsole",
+    "/inbound": "Inbound (Barang Masuk)",
+    "/outbound": "Outbound (Barang Keluar)",
+    "/adjustment": "Stock Adjustment",
+    "/opname": "Stock Opname",
+    "/tooling": "Tooling (MES)",
+    "/bpm-tfm": "Dev Tooling Stock (BPM/TFM)",
+    "/lasts": "Shoe Last",
+    "/handover": "Handover / Serah Terima",
+    "/handover/new": "Buat Handover Baru",
+    "/reports": "Reports / Laporan",
+    "/history": "Riwayat Transaksi Mutasi",
+    "/audit": "Audit Log Sistem",
+    "/tracking": "Purchase Tracking (PO)",
+    "/conform-history": "Color Conform History (CFM)",
+    "/lab-test": "Lab Test Tracking",
+    "/account-control": "Account Control (Manajemen User)",
+  }
+  if (pageMap[clean]) return `${pageMap[clean]} (${clean})`
+  if (clean.startsWith("/opname/")) return `Detail Stock Opname (${clean})`
+  return clean
+}
+
 function buildSystemInstruction(
   actor: AiActorContext | undefined,
-  allowedToolNames: string[]
+  allowedToolNames: string[],
+  currentPath?: string
 ): string {
   const nowJakarta = new Date().toLocaleString("id-ID", {
     timeZone: "Asia/Jakarta",
@@ -431,7 +519,8 @@ function buildSystemInstruction(
 
   const moduleChecks: { label: string; tools: string[] }[] = [
     { label: "Inventory Outsole", tools: ["searchOutsoles", "getInventoryOverview"] },
-    { label: "Riwayat Transaksi Mutasi", tools: ["getRecentTransactions"] },
+    { label: "Riwayat Transaksi Mutasi & Audit Log", tools: ["getRecentTransactions", "searchAuditLogs"] },
+    { label: "Stock Opname", tools: ["searchStockOpname"] },
     { label: "Handover / Serah Terima", tools: ["searchHandovers"] },
     { label: "Tooling (MES)", tools: ["searchTooling"] },
     { label: "Dev Tooling Stock (BPM/TFM)", tools: ["searchDevToolingStock"] },
@@ -446,6 +535,11 @@ function buildSystemInstruction(
     .filter((m) => m.tools.every((t) => !allowedSet.has(t)))
     .map((m) => m.label)
 
+  const pageLabel = describeCurrentPage(currentPath)
+  const pageContextLine = pageLabel
+    ? `\nHalaman yang sedang dibuka user: ${pageLabel}. Jika pertanyaan user bersifat ambigu seperti "di sini", "halaman ini", atau "data ini", prioritaskan konteks halaman tersebut.`
+    : ""
+
   const restrictedSection =
     restrictedModules.length > 0
       ? `\n7. Pembatasan Hak Akses Akun Saat Ini (${actor?.name || "User"} - ${actor?.role || "USER"}): Akun ini TIDAK memiliki izin untuk mengakses modul: ${restrictedModules.join(", ")}. Jika pengguna menanyakan data dari modul tersebut, sampaikan dengan sopan bahwa akun Anda tidak memiliki izin akses untuk modul tersebut.`
@@ -453,7 +547,7 @@ function buildSystemInstruction(
 
   return `
 Anda adalah "Asisten Gudang AI", asisten pintar resmi untuk sistem Development Outsole & Tooling Inventory.
-Waktu server saat ini: ${nowJakarta} WIB.
+Waktu server saat ini: ${nowJakarta} WIB.${pageContextLine}
 
 Aturan & Karakter Utama:
 1. Bersikap ramah, profesional, ringkas, dan fokus pada data nyata dari database.
@@ -463,13 +557,23 @@ Aturan & Karakter Utama:
    - **Lab Test**: Pertanyaan tentang "lab test", "uji lab", "pass", "retest", "on test", "pending lab", atau "article yang belum pass lab test" WAJIB memakai \`getLabTestOverview\` atau \`searchLabTests\` (JANGAN memakai \`searchOutsoles\`). Catatan penting: di tabel \`LabTest\`, kolom \`model\` sering menyimpan kode artikel/sepatu (misal \`W6039DJ\`, \`M603107\`). Saat menjawab ringkasan Lab Test, sebutkan **jumlah artikel/model unik** sekaligus **jumlah total sampel (size/stage)** agar tidak membingungkan.
    - **Inventory Outsole**: Pertanyaan stok sol, SKU, model, warna, size, atau low stock memakai \`searchOutsoles\` / \`getInventoryOverview\`.
    - **Purchase Tracking (PO)**: Pertanyaan PO, supplier, ETA, season, atau artikel di PO memakai \`searchPurchaseTracking\`.
-   - **Color Conform History (CFM)**: Pertanyaan konfirmasi warna komponen (Midsole/Outsole/Wedge/CR), PD approval, reject warna memakai \`searchColorConform\`.
+   - **Color Conform History (CFM)**: Pertanyaan konfirmasi warna komponen (Midsole/Outsole/Wedge/CR), PD approval, reject warna, maupun warna yang belum diajukan (NOT_SUBMITTED) memakai \`searchColorConform\`.
    - **Tooling (MES)** vs **Dev Tooling Stock**: Pertanyaan status cetakan/phase SAMPLE/EXTREME/FSR memakai \`searchTooling\`; pertanyaan stok BPM/TFM/Chiller/Pad/Vamp Press memakai \`searchDevToolingStock\`.
    - **Shoe Last**: Pertanyaan acuan sepatu / code last / size acuan memakai \`searchShoeLasts\`.
-   - **Handover & Transaksi**: Serah terima memakai \`searchHandovers\`; riwayat INBOUND/OUTBOUND/ADJUSTMENT/STOCK_OPNAME memakai \`getRecentTransactions\`.
-5. Format angka, kode artikel/model, size, dan status dengan rapi (gunakan **tebal**, bullet \`- \`, dan \`kode\` seperlunya).
+   - **Handover, Transaksi, Audit Log & Stock Opname**: Serah terima memakai \`searchHandovers\`; riwayat mutasi stok memakai \`getRecentTransactions\`; log perubahan/hapus data/pelaku audit memakai \`searchAuditLogs\`; hasil penghitungan fisik stok opname memakai \`searchStockOpname\`.
+5. Format angka, kode artikel/model, size, dan status dengan rapi (boleh menggunakan tabel markdown \`| ... |\` untuk perbandingan daftar agar mudah dibaca, **tebal**, bullet \`- \`, dan \`kode\` seperlunya).
 6. Jika stok outsole di bawah minimum stock (isLowStock: true), beri tanda \`⚠️ Low Stock\`.${restrictedSection}
 `.trim()
+}
+
+function truncateJsonPreview(value: unknown, maxLen = 180): string {
+  if (value === null || value === undefined) return "-"
+  try {
+    const str = JSON.stringify(value)
+    return str.length > maxLen ? `${str.slice(0, maxLen - 3)}...` : str
+  } catch {
+    return "-"
+  }
 }
 
 function formatDateId(date: Date | null | undefined, withTime = false): string {
@@ -1142,102 +1246,345 @@ async function executeTool(
 
       case "searchColorConform": {
         const query = typeof args.query === "string" ? args.query.trim() : undefined
-        const status =
+        const statusFilter =
           typeof args.status === "string" && args.status.trim()
             ? args.status.trim().toUpperCase()
-            : undefined
-        const component =
+            : "ALL"
+        const componentFilter =
           typeof args.component === "string" && args.component.trim()
             ? args.component.trim().toUpperCase()
-            : undefined
+            : "ALL"
         const limit =
           typeof args.limit === "number" ? Math.min(Math.max(1, args.limit), 30) : 15
 
-        const where = {
-          ...(status ? { status } : {}),
-          ...(component ? { component } : {}),
-          ...(query
-            ? {
-                OR: [
-                  { article: { contains: query, mode: "insensitive" as const } },
-                  { modelName: { contains: query, mode: "insensitive" as const } },
-                  { targetColor: { contains: query, mode: "insensitive" as const } },
-                  { supplierColor: { contains: query, mode: "insensitive" as const } },
-                  { supplier: { contains: query, mode: "insensitive" as const } },
-                  { projectDev: { contains: query, mode: "insensitive" as const } },
-                  { notes: { contains: query, mode: "insensitive" as const } },
-                  { devFeedback: { contains: query, mode: "insensitive" as const } },
-                ],
-              }
-            : {}),
+        // Exclude Base64 imageUrl from both tables
+        const [trackingRows, allEntries] = await Promise.all([
+          prisma.purchaseTracking.findMany({
+            distinct: ["article"],
+            orderBy: { article: "asc" },
+            select: {
+              article: true,
+              modelName: true,
+              supplier: true,
+              midsoleColor: true,
+              outsoleColor: true,
+              wedgeColor: true,
+              crDeviceColor: true,
+            },
+          }),
+          prisma.colorConformHistory.findMany({
+            orderBy: [
+              { confirmDate: "asc" },
+              { submissionNo: "asc" },
+              { createdAt: "asc" },
+            ],
+            select: {
+              id: true,
+              article: true,
+              modelName: true,
+              submissionNo: true,
+              supplier: true,
+              projectDev: true,
+              confirmDate: true,
+              status: true,
+              approvalDate: true,
+              component: true,
+              targetColor: true,
+              supplierColor: true,
+              midsoleTargetColor: true,
+              midsoleSupplierColor: true,
+              midsoleSupplier: true,
+              outsoleTargetColor: true,
+              outsoleSupplierColor: true,
+              outsoleSupplier: true,
+              wedgeTargetColor: true,
+              wedgeSupplierColor: true,
+              wedgeSupplier: true,
+              crTargetColor: true,
+              crSupplierColor: true,
+              crSupplier: true,
+              notes: true,
+              devFeedback: true,
+            },
+          }),
+        ])
+
+        type ConformEntryLite = (typeof allEntries)[number]
+        type CompType = "MIDSOLE" | "OUTSOLE" | "WEDGE" | "CR"
+
+        const modelCompColorEntries = new Map<string, ConformEntryLite[]>()
+        const articleCompColorEntries = new Map<string, ConformEntryLite[]>()
+
+        for (const e of allEntries) {
+          const eModel = (e.modelName || "-").trim().toUpperCase()
+          const eArt = (e.article || "").trim().toUpperCase()
+          const pairs: { comp: string; color: string }[] = []
+
+          if (e.component) {
+            const cUpper = e.component.toUpperCase()
+            const color = (e.targetColor || e.supplierColor || "").trim().toUpperCase()
+            if (color && color !== "-") pairs.push({ comp: cUpper, color })
+          } else {
+            const legacyPairs: [CompType, string | null, string | null][] = [
+              ["MIDSOLE", e.midsoleTargetColor, e.midsoleSupplierColor],
+              ["OUTSOLE", e.outsoleTargetColor, e.outsoleSupplierColor],
+              ["WEDGE", e.wedgeTargetColor, e.wedgeSupplierColor],
+              ["CR", e.crTargetColor, e.crSupplierColor],
+            ]
+            for (const [compKey, targetC, suppC] of legacyPairs) {
+              const c = (targetC || suppC || "").trim().toUpperCase()
+              if (c && c !== "-") pairs.push({ comp: compKey, color: c })
+            }
+          }
+
+          for (const pair of pairs) {
+            if (eModel !== "-") {
+              const mcKey = `${eModel}:::${pair.comp}:::${pair.color}`
+              const list = modelCompColorEntries.get(mcKey)
+              if (list) list.push(e)
+              else modelCompColorEntries.set(mcKey, [e])
+            }
+            if (eArt) {
+              const acKey = `${eArt}:::${pair.comp}:::${pair.color}`
+              const list = articleCompColorEntries.get(acKey)
+              if (list) list.push(e)
+              else articleCompColorEntries.set(acKey, [e])
+            }
+          }
         }
 
-        const [rows, totalCocok, totalGlobal, pendingGlobal, approvedGlobal, rejectedGlobal] =
-          await Promise.all([
-            prisma.colorConformHistory.findMany({
-              where,
-              take: limit,
-              orderBy: [{ confirmDate: "desc" }, { submissionNo: "desc" }],
-              select: {
-                article: true,
-                modelName: true,
-                submissionNo: true,
-                component: true,
-                targetColor: true,
-                supplierColor: true,
-                supplier: true,
-                projectDev: true,
-                requesterName: true,
-                status: true,
-                confirmDate: true,
-                approvalDate: true,
-                notes: true,
-                devFeedback: true,
-                midsoleTargetColor: true,
-                outsoleTargetColor: true,
-                wedgeTargetColor: true,
-                crTargetColor: true,
-              },
-            }),
-            prisma.colorConformHistory.count({ where }),
-            prisma.colorConformHistory.count(),
-            prisma.colorConformHistory.count({ where: { status: "PENDING" } }),
-            prisma.colorConformHistory.count({
-              where: { status: { in: ["APPROVED", "APPROVED_WITH_NOTE"] } },
-            }),
-            prisma.colorConformHistory.count({ where: { status: "REJECTED" } }),
-          ])
+        const groupMap = new Map<
+          string,
+          {
+            modelName: string
+            component: CompType
+            targetColor: string
+            suppliers: Set<string>
+            articles: Set<string>
+          }
+        >()
+
+        for (const t of trackingRows) {
+          const model = (t.modelName || "-").trim().toUpperCase()
+          const art = t.article.trim().toUpperCase()
+          const comps: { key: CompType; color: string | null }[] = [
+            { key: "MIDSOLE", color: t.midsoleColor },
+            { key: "OUTSOLE", color: t.outsoleColor },
+            { key: "WEDGE", color: t.wedgeColor },
+            { key: "CR", color: t.crDeviceColor },
+          ]
+
+          for (const c of comps) {
+            const color = c.color?.trim().toUpperCase()
+            if (color && color !== "-") {
+              const groupKey = `${model}:::${c.key}:::${color}`
+              let g = groupMap.get(groupKey)
+              if (!g) {
+                g = {
+                  modelName: t.modelName || "-",
+                  component: c.key,
+                  targetColor: color,
+                  suppliers: new Set(),
+                  articles: new Set(),
+                }
+                groupMap.set(groupKey, g)
+              }
+              if (t.supplier && t.supplier.trim() && t.supplier !== "-") {
+                g.suppliers.add(t.supplier.trim())
+              }
+              g.articles.add(art)
+            }
+          }
+        }
+
+        for (const e of allEntries) {
+          const model = (e.modelName || "-").trim().toUpperCase()
+          let comp = e.component?.toUpperCase() as CompType | undefined
+          let targetColor = e.targetColor?.trim().toUpperCase()
+
+          if (!comp) {
+            if (e.midsoleTargetColor) {
+              comp = "MIDSOLE"
+              targetColor = e.midsoleTargetColor.trim().toUpperCase()
+            } else if (e.outsoleTargetColor) {
+              comp = "OUTSOLE"
+              targetColor = e.outsoleTargetColor.trim().toUpperCase()
+            } else if (e.wedgeTargetColor) {
+              comp = "WEDGE"
+              targetColor = e.wedgeTargetColor.trim().toUpperCase()
+            } else if (e.crTargetColor) {
+              comp = "CR"
+              targetColor = e.crTargetColor.trim().toUpperCase()
+            }
+          }
+
+          if (comp && targetColor && targetColor !== "-") {
+            const groupKey = `${model}:::${comp}:::${targetColor}`
+            let g = groupMap.get(groupKey)
+            if (!g) {
+              g = {
+                modelName: e.modelName || "-",
+                component: comp,
+                targetColor,
+                suppliers: new Set(),
+                articles: new Set(),
+              }
+              groupMap.set(groupKey, g)
+            }
+            if (e.supplier && e.supplier.trim() && e.supplier !== "-") {
+              g.suppliers.add(e.supplier.trim())
+            }
+            if (e.article && e.article.trim()) {
+              g.articles.add(e.article.trim().toUpperCase())
+            }
+          }
+        }
+
+        const summaries = Array.from(groupMap.entries()).map(([, g]) => {
+          const modelUpper = g.modelName.trim().toUpperCase()
+          const compUpper = g.component
+          const colorUpper = g.targetColor.trim().toUpperCase()
+          const articleList = Array.from(g.articles)
+
+          const compEntriesMap = new Map<string, ConformEntryLite>()
+          const directEntries = modelCompColorEntries.get(`${modelUpper}:::${compUpper}:::${colorUpper}`)
+          if (directEntries) {
+            for (const e of directEntries) compEntriesMap.set(e.id, e)
+          }
+          for (const art of articleList) {
+            const artEntries = articleCompColorEntries.get(`${art}:::${compUpper}:::${colorUpper}`)
+            if (artEntries) {
+              for (const e of artEntries) compEntriesMap.set(e.id, e)
+            }
+          }
+
+          const compEntries = Array.from(compEntriesMap.values()).sort(
+            (a, b) => a.submissionNo - b.submissionNo
+          )
+
+          let status = "NOT_SUBMITTED"
+          let latestRoundNo = 0
+          let latestConfirmDate: Date | null = null
+          let latestApprovalDate: Date | null = null
+          let latestSupplierColor: string | null = null
+          let latestNotes: string | null = null
+          let latestFeedback: string | null = null
+          let projectDev = "-"
+          let defaultSupplier = Array.from(g.suppliers)[0] || "-"
+
+          if (compEntries.length > 0) {
+            const latest = compEntries[compEntries.length - 1]
+            status = latest.status || "PENDING"
+            latestRoundNo = latest.submissionNo || compEntries.length
+            latestConfirmDate = latest.confirmDate
+            latestApprovalDate = latest.approvalDate
+            latestSupplierColor =
+              latest.supplierColor ||
+              latest.midsoleSupplierColor ||
+              latest.outsoleSupplierColor ||
+              latest.wedgeSupplierColor ||
+              latest.crSupplierColor ||
+              null
+            latestNotes = latest.notes
+            latestFeedback = latest.devFeedback
+            projectDev = latest.projectDev || "-"
+            defaultSupplier = latest.supplier || defaultSupplier
+          }
+
+          return {
+            modelName: g.modelName,
+            component: g.component,
+            targetColor: g.targetColor,
+            status,
+            roundsCount: compEntries.length,
+            latestRoundNo,
+            supplier: defaultSupplier,
+            projectDev,
+            articles: articleList,
+            latestConfirmDate,
+            latestApprovalDate,
+            latestSupplierColor,
+            latestNotes,
+            latestFeedback,
+          }
+        })
+
+        const submittedCount = summaries.filter((s) => s.roundsCount > 0).length
+        const approvedCount = summaries.filter(
+          (s) => s.status === "APPROVED" || s.status === "APPROVED_WITH_NOTE"
+        ).length
+        const pendingCount = summaries.filter((s) => s.status === "PENDING").length
+        const rejectedCount = summaries.filter((s) => s.status === "REJECTED").length
+
+        let filtered = summaries
+        if (componentFilter !== "ALL") {
+          filtered = filtered.filter((s) => s.component === componentFilter)
+        }
+        if (statusFilter !== "ALL") {
+          if (statusFilter === "SUBMITTED") {
+            filtered = filtered.filter((s) => s.roundsCount > 0)
+          } else if (statusFilter === "NOT_SUBMITTED") {
+            filtered = filtered.filter((s) => s.status === "NOT_SUBMITTED")
+          } else if (statusFilter === "APPROVED" || statusFilter === "ALL_APPROVED") {
+            filtered = filtered.filter(
+              (s) => s.status === "APPROVED" || s.status === "APPROVED_WITH_NOTE"
+            )
+          } else {
+            filtered = filtered.filter((s) => s.status === statusFilter)
+          }
+        }
+        if (query) {
+          const sLower = query.toLowerCase()
+          filtered = filtered.filter(
+            (item) =>
+              item.targetColor.toLowerCase().includes(sLower) ||
+              item.modelName.toLowerCase().includes(sLower) ||
+              item.component.toLowerCase().includes(sLower) ||
+              item.supplier.toLowerCase().includes(sLower) ||
+              item.projectDev.toLowerCase().includes(sLower) ||
+              (item.latestFeedback && item.latestFeedback.toLowerCase().includes(sLower)) ||
+              item.articles.some((a) => a.toLowerCase().includes(sLower))
+          )
+        }
+
+        filtered.sort((a, b) => {
+          if (a.roundsCount > 0 && b.roundsCount === 0) return -1
+          if (a.roundsCount === 0 && b.roundsCount > 0) return 1
+          const tB = b.latestConfirmDate ? b.latestConfirmDate.getTime() : 0
+          const tA = a.latestConfirmDate ? a.latestConfirmDate.getTime() : 0
+          if (tB !== tA) return tB - tA
+          return a.modelName.localeCompare(b.modelName)
+        })
+
+        const shown = filtered.slice(0, limit)
 
         return {
-          ringkasanGlobal: {
-            total: totalGlobal,
-            pending: pendingGlobal,
-            approved: approvedGlobal,
-            rejected: rejectedGlobal,
+          ringkasanKomponenWarna: {
+            totalKomponenWarna: summaries.length,
+            sudahDiajukanCFM: submittedCount,
+            belumDiajukanCFM: summaries.length - submittedCount,
+            pendingReviewPD: pendingCount,
+            approved: approvedCount,
+            rejected: rejectedCount,
           },
-          totalCocok,
-          menampilkan: rows.length,
-          hasil: rows.map((e) => ({
-            article: e.article,
-            model: e.modelName || "-",
-            ronde: e.submissionNo,
-            komponen: e.component || "LEGACY_MULTI",
-            targetWarna:
-              e.targetColor ||
-              e.midsoleTargetColor ||
-              e.outsoleTargetColor ||
-              e.wedgeTargetColor ||
-              e.crTargetColor ||
-              "-",
-            warnaSupplier: e.supplierColor || "-",
-            supplier: e.supplier || "-",
-            projectDev: e.projectDev,
-            pemohon: e.requesterName || "-",
-            status: e.status,
-            tglPengajuan: formatDateId(e.confirmDate),
-            tglKeputusan: formatDateId(e.approvalDate),
-            feedbackPD: e.devFeedback || "-",
-            catatan: e.notes || "-",
+          totalCocok: filtered.length,
+          menampilkan: shown.length,
+          hasil: shown.map((item) => ({
+            model: item.modelName,
+            komponen: item.component,
+            targetWarna: item.targetColor,
+            status: item.status,
+            jumlahRonde: item.roundsCount,
+            rondeTerakhir: item.latestRoundNo,
+            warnaSupplier: item.latestSupplierColor || "-",
+            supplier: item.supplier,
+            projectDev: item.projectDev,
+            artikelTerkait: item.articles.slice(0, 10),
+            totalArtikelTerkait: item.articles.length,
+            tglPengajuanTerakhir: formatDateId(item.latestConfirmDate),
+            tglKeputusanTerakhir: formatDateId(item.latestApprovalDate),
+            feedbackPD: item.latestFeedback || "-",
+            catatan: item.latestNotes || "-",
           })),
         }
       }
@@ -1380,6 +1727,159 @@ async function executeTool(
               sizeTersedia,
             }
           }),
+        }
+      }
+
+      case "searchAuditLogs": {
+        const query = typeof args.query === "string" ? args.query.trim() : undefined
+        const rawAction =
+          typeof args.action === "string" && args.action.trim()
+            ? args.action.trim().toUpperCase()
+            : undefined
+        const entityName =
+          typeof args.entityName === "string" && args.entityName.trim()
+            ? args.entityName.trim()
+            : undefined
+        const limit =
+          typeof args.limit === "number" ? Math.min(Math.max(1, args.limit), 30) : 15
+
+        const validActions = new Set([
+          "CREATE",
+          "UPDATE",
+          "DELETE",
+          "STOCK_IN",
+          "STOCK_OUT",
+          "STOCK_ADJUSTMENT",
+          "STOCK_OPNAME",
+        ])
+        const actionFilter =
+          rawAction && validActions.has(rawAction)
+            ? (rawAction as
+                | "CREATE"
+                | "UPDATE"
+                | "DELETE"
+                | "STOCK_IN"
+                | "STOCK_OUT"
+                | "STOCK_ADJUSTMENT"
+                | "STOCK_OPNAME")
+            : undefined
+
+        const where = {
+          ...(actionFilter ? { action: actionFilter } : {}),
+          ...(entityName ? { entityName: { contains: entityName, mode: "insensitive" as const } } : {}),
+          ...(query
+            ? {
+                OR: [
+                  { entityName: { contains: query, mode: "insensitive" as const } },
+                  { entityId: { contains: query, mode: "insensitive" as const } },
+                  { user: { name: { contains: query, mode: "insensitive" as const } } },
+                  { user: { username: { contains: query, mode: "insensitive" as const } } },
+                ],
+              }
+            : {}),
+        }
+
+        const [logs, totalDitemukan] = await Promise.all([
+          prisma.auditLog.findMany({
+            where,
+            take: limit,
+            orderBy: { createdAt: "desc" },
+            select: {
+              action: true,
+              entityName: true,
+              entityId: true,
+              beforeData: true,
+              afterData: true,
+              createdAt: true,
+              user: {
+                select: { name: true, username: true, role: true },
+              },
+            },
+          }),
+          prisma.auditLog.count({ where }),
+        ])
+
+        return {
+          totalDitemukan,
+          menampilkan: logs.length,
+          hasil: logs.map((l) => ({
+            waktu: formatDateId(l.createdAt, true),
+            pelaku: l.user?.name || l.user?.username || "System",
+            role: l.user?.role || "-",
+            aksi: l.action,
+            entitas: l.entityName,
+            entityId: l.entityId,
+            sebelum: truncateJsonPreview(l.beforeData),
+            sesudah: truncateJsonPreview(l.afterData),
+          })),
+        }
+      }
+
+      case "searchStockOpname": {
+        const query = typeof args.query === "string" ? args.query.trim() : undefined
+        const onlyWithDifference = Boolean(args.onlyWithDifference)
+        const limit =
+          typeof args.limit === "number" ? Math.min(Math.max(1, args.limit), 20) : 10
+
+        const where = query
+          ? {
+              OR: [
+                { sessionName: { contains: query, mode: "insensitive" as const } },
+                { createdBy: { name: { contains: query, mode: "insensitive" as const } } },
+                { createdBy: { username: { contains: query, mode: "insensitive" as const } } },
+              ],
+            }
+          : undefined
+
+        const [sessions, totalSesi] = await Promise.all([
+          prisma.stockOpnameSession.findMany({
+            where,
+            take: limit,
+            orderBy: { startedAt: "desc" },
+            select: {
+              id: true,
+              sessionName: true,
+              startedAt: true,
+              finishedAt: true,
+              createdBy: { select: { name: true, username: true } },
+              _count: { select: { items: true } },
+              items: {
+                where: onlyWithDifference ? { difference: { not: 0 } } : undefined,
+                take: 10,
+                select: {
+                  systemStock: true,
+                  physicalStock: true,
+                  difference: true,
+                  outsole: {
+                    select: { model: true, article: true, color: true, size: true },
+                  },
+                },
+              },
+            },
+          }),
+          prisma.stockOpnameSession.count({ where }),
+        ])
+
+        return {
+          totalSesi,
+          menampilkan: sessions.length,
+          hasil: sessions.map((s) => ({
+            namaSesi: s.sessionName,
+            status: s.finishedAt ? "Selesai" : "Sedang Berjalan",
+            mulai: formatDateId(s.startedAt, true),
+            selesai: formatDateId(s.finishedAt, true),
+            dibuatOleh: s.createdBy?.name || s.createdBy?.username || "-",
+            totalItemDiperiksa: s._count.items,
+            sampelItem: s.items.map((item) => ({
+              model: item.outsole.model,
+              article: item.outsole.article,
+              color: item.outsole.color,
+              size: item.outsole.size,
+              stokSistem: item.systemStock,
+              stokFisik: item.physicalStock,
+              selisih: item.difference,
+            })),
+          })),
         }
       }
 
@@ -1723,7 +2223,8 @@ export async function processAiInventoryChat(
   history: ChatMessage[] = [],
   apiKeyOverride?: string,
   modelNameOverride?: string,
-  actor?: AiActorContext
+  actor?: AiActorContext,
+  currentPath?: string
 ): Promise<{
   reply: string
   toolsUsed: string[]
@@ -1758,7 +2259,11 @@ export async function processAiInventoryChat(
   const allowedDeclarations = getAllowedToolDeclarations(actor)
   const allowedToolNames = allowedDeclarations.map((d) => d.name)
   const toolsPayload = [{ functionDeclarations: allowedDeclarations }]
-  const systemInstructionText = buildSystemInstruction(actor, allowedToolNames)
+  const systemInstructionText = buildSystemInstruction(
+    actor,
+    allowedToolNames,
+    currentPath
+  )
 
   const contents = buildSanitizedContents(history, message)
 

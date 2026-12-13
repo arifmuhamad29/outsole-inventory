@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useRef, useEffect, useCallback, useMemo } from "react"
+import { usePathname } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { hasAnyPermission } from "@/lib/permissions"
 import { Button } from "@/components/ui/button"
@@ -28,6 +29,8 @@ import {
   CheckCircle2,
   AlertCircle,
   Cpu,
+  Copy,
+  Check,
 } from "lucide-react"
 
 interface Message {
@@ -51,15 +54,20 @@ interface GeminiModelItem {
 
 export function AiAssistantWidget({ isSuperAdmin: propIsSuperAdmin }: { isSuperAdmin?: boolean }) {
   const { data: session } = useSession()
+  const pathname = usePathname()
   const isSuperAdmin =
     typeof propIsSuperAdmin === "boolean"
       ? propIsSuperAdmin
       : session?.user?.role === "SUPER_ADMIN"
 
+  const storageKey = `ai_chat_history_${session?.user?.id || "anon"}`
+  const hasHydratedStorageRef = useRef<string | null>(null)
+
   const [isOpen, setIsOpen] = useState(false)
   const [messages, setMessages] = useState<Message[]>([])
   const [inputValue, setInputValue] = useState("")
   const [isLoading, setIsLoading] = useState(false)
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null)
 
   // Central System AI Configuration State
   const [isAiConfigured, setIsAiConfigured] = useState(false)
@@ -120,6 +128,35 @@ export function AiAssistantWidget({ isSuperAdmin: propIsSuperAdmin }: { isSuperA
       // Ignore localStorage access errors
     }
   }, [loadAiSettings])
+
+  // Hydrate chat messages from sessionStorage when user session/key is ready
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem(storageKey)
+      if (saved) {
+        const parsed = JSON.parse(saved)
+        if (Array.isArray(parsed)) {
+          setMessages(parsed.slice(-30))
+        }
+      } else {
+        setMessages([])
+      }
+    } catch {
+      // Ignore storage access errors
+    } finally {
+      hasHydratedStorageRef.current = storageKey
+    }
+  }, [storageKey])
+
+  // Persist chat messages in sessionStorage (survives page navigation & refresh)
+  useEffect(() => {
+    if (hasHydratedStorageRef.current !== storageKey) return
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify(messages.slice(-30)))
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [messages, storageKey])
 
   // Auto-scroll to bottom of messages
   const scrollToBottom = () => {
@@ -325,6 +362,7 @@ export function AiAssistantWidget({ isSuperAdmin: propIsSuperAdmin }: { isSuperA
         body: JSON.stringify({
           message: text,
           history: historyPayload,
+          currentPath: pathname,
         }),
       })
 
@@ -383,6 +421,23 @@ export function AiAssistantWidget({ isSuperAdmin: propIsSuperAdmin }: { isSuperA
 
   const handleClearChat = () => {
     setMessages([])
+    try {
+      sessionStorage.removeItem(storageKey)
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  const handleCopyMessage = async (msgId: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedMsgId(msgId)
+      setTimeout(() => {
+        setCopiedMsgId((prev) => (prev === msgId ? null : prev))
+      }, 2000)
+    } catch {
+      // Ignore clipboard failure in restricted contexts
+    }
   }
 
   // Inline markdown formatter: **bold**, `code`, and *italic*
@@ -417,51 +472,131 @@ export function AiAssistantWidget({ isSuperAdmin: propIsSuperAdmin }: { isSuperA
     })
   }
 
-  // Simple formatter for assistant markdown text
+  // Formatter for assistant markdown text (supports tables, headings, lists, bold, italic, code)
   const renderFormattedContent = (content: string) => {
     const lines = content.split("\n")
-    return lines.map((line, idx) => {
+    const elements: React.ReactNode[] = []
+
+    const isTableLine = (raw: string) => {
+      const t = raw.trim()
+      return t.includes("|") && (t.startsWith("|") || /[^\s|]\s*\|\s*[^\s|]/.test(t))
+    }
+
+    const isTableSeparator = (raw: string) => {
+      const t = raw.trim().replace(/^\|/, "").replace(/\|$/, "")
+      return /^[\s:-]+(?:\|[\s:-]+)+$/.test(t) || /^:?-{2,}:?$/.test(t)
+    }
+
+    const parseTableCells = (raw: string) => {
+      const cleaned = raw.trim().replace(/^\|/, "").replace(/\|$/, "")
+      return cleaned.split("|").map((cell) => cell.trim())
+    }
+
+    let i = 0
+    while (i < lines.length) {
+      const line = lines[i]
       const trimmed = line.trim()
+
+      // Group consecutive markdown table lines
+      if (isTableLine(trimmed) && i + 1 < lines.length && isTableLine(lines[i + 1])) {
+        const tableRows: string[] = []
+        while (i < lines.length && isTableLine(lines[i])) {
+          tableRows.push(lines[i])
+          i++
+        }
+
+        const headerCells = parseTableCells(tableRows[0])
+        const bodyRows = tableRows
+          .slice(1)
+          .filter((r) => !isTableSeparator(r))
+          .map(parseTableCells)
+
+        elements.push(
+          <div
+            key={`tbl-${i}`}
+            className="overflow-x-auto my-1.5 rounded-lg border border-slate-200 dark:border-gray-700 bg-slate-50/70 dark:bg-gray-900/50"
+          >
+            <table className="w-full text-left border-collapse text-[11px] sm:text-xs">
+              <thead className="bg-slate-100/90 dark:bg-gray-800 border-b border-slate-200 dark:border-gray-700">
+                <tr>
+                  {headerCells.map((cell, cIdx) => (
+                    <th
+                      key={cIdx}
+                      className="px-2.5 py-1.5 font-semibold text-foreground whitespace-nowrap"
+                    >
+                      {formatInlineText(cell)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/80 dark:divide-gray-700/70">
+                {bodyRows.map((rowCells, rIdx) => (
+                  <tr key={rIdx} className="hover:bg-slate-100/50 dark:hover:bg-gray-800/40">
+                    {headerCells.map((_, cIdx) => (
+                      <td key={cIdx} className="px-2.5 py-1.5 align-top">
+                        {formatInlineText(rowCells[cIdx] ?? "")}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+        continue
+      }
+
       if (trimmed === "") {
-        return <div key={idx} className="h-1.5" />
+        elements.push(<div key={`sp-${i}`} className="h-1.5" />)
+        i++
+        continue
       }
 
       const headingMatch = /^(#{1,3})\s+(.+)$/.exec(trimmed)
       if (headingMatch) {
-        return (
-          <p key={idx} className="text-xs sm:text-sm font-bold text-foreground pt-1">
+        elements.push(
+          <p key={`hd-${i}`} className="text-xs sm:text-sm font-bold text-foreground pt-1">
             {formatInlineText(headingMatch[2])}
           </p>
         )
+        i++
+        continue
       }
 
       const bulletMatch = /^[-*]\s+(.+)$/.exec(trimmed)
       if (bulletMatch) {
-        return (
-          <li key={idx} className="ml-4 list-disc text-xs sm:text-sm leading-relaxed">
+        elements.push(
+          <li key={`li-${i}`} className="ml-4 list-disc text-xs sm:text-sm leading-relaxed">
             {formatInlineText(bulletMatch[1])}
           </li>
         )
+        i++
+        continue
       }
 
       const numberedMatch = /^(\d+)\.\s+(.+)$/.exec(trimmed)
       if (numberedMatch) {
-        return (
-          <div key={idx} className="flex gap-1.5 ml-1 text-xs sm:text-sm leading-relaxed">
+        elements.push(
+          <div key={`ol-${i}`} className="flex gap-1.5 ml-1 text-xs sm:text-sm leading-relaxed">
             <span className="font-semibold text-muted-foreground shrink-0">
               {numberedMatch[1]}.
             </span>
             <span>{formatInlineText(numberedMatch[2])}</span>
           </div>
         )
+        i++
+        continue
       }
 
-      return (
-        <p key={idx} className="text-xs sm:text-sm leading-relaxed">
+      elements.push(
+        <p key={`p-${i}`} className="text-xs sm:text-sm leading-relaxed">
           {formatInlineText(line)}
         </p>
       )
-    })
+      i++
+    }
+
+    return elements
   }
 
   return (
@@ -845,13 +980,37 @@ export function AiAssistantWidget({ isSuperAdmin: propIsSuperAdmin }: { isSuperA
                     </div>
                   )}
 
-                  <span
-                    className={`block text-[9px] mt-1 text-right ${
-                      msg.role === "user" ? "text-primary-foreground/70" : "text-muted-foreground"
-                    }`}
-                  >
-                    {msg.timestamp}
-                  </span>
+                  <div className="mt-1.5 flex items-center justify-between gap-2">
+                    {msg.role === "assistant" && !msg.isError ? (
+                      <button
+                        type="button"
+                        onClick={() => handleCopyMessage(msg.id, msg.content)}
+                        className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground transition-colors"
+                        title="Salin jawaban"
+                      >
+                        {copiedMsgId === msg.id ? (
+                          <>
+                            <Check className="w-3 h-3 text-emerald-600" />
+                            <span className="text-emerald-600 font-medium">Tersalin</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" />
+                            <span>Salin</span>
+                          </>
+                        )}
+                      </button>
+                    ) : (
+                      <span />
+                    )}
+                    <span
+                      className={`text-[9px] ${
+                        msg.role === "user" ? "text-primary-foreground/70" : "text-muted-foreground"
+                      }`}
+                    >
+                      {msg.timestamp}
+                    </span>
+                  </div>
                 </div>
 
                 {msg.role === "user" && (

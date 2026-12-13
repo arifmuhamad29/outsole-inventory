@@ -1,7 +1,6 @@
 "use server"
 
 import prisma from "@/lib/prisma"
-import { auth } from "@/lib/auth"
 import { getLiveSessionUser } from "@/lib/auth-guard"
 import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags"
 import bcrypt from "bcryptjs"
@@ -63,8 +62,8 @@ export async function getUsersAction() {
 
 export async function createUserAction(data: z.infer<typeof userSchema>) {
   try {
-    const session = await auth()
-    if (!session || session.user.role !== "SUPER_ADMIN") {
+    const liveUser = await getLiveSessionUser()
+    if (!liveUser || liveUser.role !== "SUPER_ADMIN") {
       return { success: false, message: "Unauthorized Access" }
     }
 
@@ -104,12 +103,12 @@ export async function createUserAction(data: z.infer<typeof userSchema>) {
 
 export async function deleteUserAction(id: string) {
   try {
-    const session = await auth()
-    if (!session || session.user.role !== "SUPER_ADMIN") {
+    const liveUser = await getLiveSessionUser()
+    if (!liveUser || liveUser.role !== "SUPER_ADMIN") {
       return { success: false, message: "Unauthorized Access" }
     }
 
-    if (session.user.id === id) {
+    if (liveUser.id === id) {
       return { success: false, message: "Tidak dapat menghapus akun Anda sendiri!" }
     }
 
@@ -134,12 +133,12 @@ export async function deleteUserAction(id: string) {
 
 export async function updateUserRoleAction(id: string, role: "SUPER_ADMIN" | "ADMIN" | "OPERATOR") {
   try {
-    const session = await auth()
-    if (!session || session.user.role !== "SUPER_ADMIN") {
+    const liveUser = await getLiveSessionUser()
+    if (!liveUser || liveUser.role !== "SUPER_ADMIN") {
       return { success: false, message: "Unauthorized Access" }
     }
 
-    if (session.user.id === id) {
+    if (liveUser.id === id) {
       return { success: false, message: "Tidak dapat mengubah role akun Anda sendiri!" }
     }
 
@@ -162,12 +161,12 @@ export async function updateUserRoleAction(id: string, role: "SUPER_ADMIN" | "AD
 
 export async function updateUserPermissionsAction(id: string, permissions: string[]) {
   try {
-    const session = await auth()
-    if (!session || session.user.role !== "SUPER_ADMIN") {
+    const liveUser = await getLiveSessionUser()
+    if (!liveUser || liveUser.role !== "SUPER_ADMIN") {
       return { success: false, message: "Unauthorized Access" }
     }
 
-    if (session.user.id === id) {
+    if (liveUser.id === id) {
       return { success: false, message: "Tidak dapat mengubah izin akun Anda sendiri!" }
     }
 
@@ -190,8 +189,8 @@ export async function updateUserPermissionsAction(id: string, permissions: strin
 
 export async function updateUserCredentialsAction(id: string, username?: string, password?: string) {
   try {
-    const session = await auth()
-    if (!session || session.user.role !== "SUPER_ADMIN") {
+    const liveUser = await getLiveSessionUser()
+    if (!liveUser || liveUser.role !== "SUPER_ADMIN") {
       return { success: false, message: "Unauthorized Access" }
     }
 
@@ -231,8 +230,8 @@ export async function updateUserCredentialsAction(id: string, username?: string,
 
 export async function forceRelogAllUsers() {
   try {
-    const session = await auth()
-    if (!session || session.user.role !== "SUPER_ADMIN") {
+    const liveUser = await getLiveSessionUser()
+    if (!liveUser || liveUser.role !== "SUPER_ADMIN") {
       throw new Error("Unauthorized Access")
     }
 

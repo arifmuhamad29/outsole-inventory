@@ -69,7 +69,7 @@ export function GlobalSearch() {
         <form onSubmit={handleSearch} className="flex items-center space-x-2 mt-2">
           <Input 
             onChange={(e) => setQuery(e.target.value)} 
-            placeholder="Cari Article, Model, atau nomor PO..." 
+            placeholder="Cari Article, Model, PO, atau Lab Test..." 
             value={query}
             className="flex-1 uppercase"
             autoFocus

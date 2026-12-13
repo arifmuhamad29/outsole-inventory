@@ -1,8 +1,7 @@
 "use server"
 
 import { Prisma } from "@prisma/client"
-import { auth } from "@/lib/auth"
-import { getLiveSessionUser } from "@/lib/auth-guard"
+import { requirePermission } from "@/lib/auth-guard"
 import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags"
 import {
   isTrackingImageProxyUrl,
@@ -61,8 +60,8 @@ export async function getSeasons() {
 }
 
 export async function createSeason(name: string) {
-  const session = await auth()
-  if (!session?.user?.id) throw new Error("Unauthorized")
+  const guard = await requirePermission("MANAGE_TRACKING")
+  if (!guard.ok) throw new Error(guard.message)
 
   const created = await prisma.season.create({
     data: { name },
@@ -72,8 +71,8 @@ export async function createSeason(name: string) {
 }
 
 export async function updateSeason(id: string, newName: string) {
-  const session = await auth()
-  if (!session?.user?.id) throw new Error("Unauthorized")
+  const guard = await requirePermission("MANAGE_TRACKING")
+  if (!guard.ok) throw new Error(guard.message)
 
   const updated = await prisma.season.update({
     where: { id },
@@ -84,8 +83,8 @@ export async function updateSeason(id: string, newName: string) {
 }
 
 export async function deleteSeason(id: string) {
-  const session = await auth()
-  if (!session?.user?.id) throw new Error("Unauthorized")
+  const guard = await requirePermission("MANAGE_TRACKING")
+  if (!guard.ok) throw new Error(guard.message)
 
   // SAFETY CHECK: Check if any tracking entries are still using this season
   const linkedEntriesCount = await prisma.purchaseTracking.count({
@@ -274,9 +273,9 @@ export async function getTrackingEntries(params: {
   search?: string
   seasonId?: string
 }) {
-  const user = await getLiveSessionUser()
-  if (!user) {
-    throw new Error("Unauthorized")
+  const guard = await requirePermission(["VIEW_TRACKING", "MANAGE_TRACKING"])
+  if (!guard.ok) {
+    throw new Error(guard.message)
   }
 
   // --- AUTO MIGRATION LOGIC ---
@@ -342,9 +341,9 @@ const getCachedModelNamesFromTooling = unstable_cache(
 )
 
 export async function getModelNamesFromTooling() {
-  const user = await getLiveSessionUser()
-  if (!user) {
-    throw new Error("Unauthorized")
+  const guard = await requirePermission(["VIEW_TRACKING", "MANAGE_TRACKING"])
+  if (!guard.ok) {
+    throw new Error(guard.message)
   }
 
   return await getCachedModelNamesFromTooling()
@@ -354,9 +353,9 @@ export async function getModelNamesFromTooling() {
 // FETCH: Get all sizes for a specific batch (For Editing)
 // ============================
 export async function getBatchSizes(batchId: string) {
-  const user = await getLiveSessionUser()
-  if (!user) {
-    throw new Error("Unauthorized")
+  const guard = await requirePermission(["VIEW_TRACKING", "MANAGE_TRACKING"])
+  if (!guard.ok) {
+    throw new Error(guard.message)
   }
 
   const sizes = await prisma.purchaseTracking.findMany({
@@ -394,9 +393,9 @@ export async function createTrackingEntry(data: {
   seasonId?: string
 }) {
   try {
-    const session = await auth()
-    if (!session?.user?.id) {
-      return { success: false, message: "Unauthorized" }
+    const guard = await requirePermission("MANAGE_TRACKING")
+    if (!guard.ok) {
+      return { success: false, message: guard.message }
     }
 
     if (!data.article.trim() || !data.modelName.trim() || !data.genderCategory.trim()) {
@@ -497,9 +496,9 @@ export async function updateTrackingEntry(
   }
 ) {
   try {
-    const session = await auth()
-    if (!session?.user?.id) {
-      return { success: false, message: "Unauthorized" }
+    const guard = await requirePermission("MANAGE_TRACKING")
+    if (!guard.ok) {
+      return { success: false, message: guard.message }
     }
 
     let validSizes = Object.entries(data.sizes).filter(([_key, qty]) => qty > 0)
@@ -593,9 +592,9 @@ export async function updateTrackingEntry(
 // ============================
 export async function deleteTrackingEntry(batchId: string) {
   try {
-    const session = await auth()
-    if (!session?.user?.id) {
-      return { success: false, message: "Unauthorized" }
+    const guard = await requirePermission("MANAGE_TRACKING")
+    if (!guard.ok) {
+      return { success: false, message: guard.message }
     }
 
     await prisma.purchaseTracking.deleteMany({
@@ -617,8 +616,10 @@ export async function deleteTrackingEntry(batchId: string) {
 // UPDATE: Update batch sort order
 // ============================
 export async function updateBatchOrder(orderedBatchIds: string[]) {
-  const session = await auth()
-  if (!session?.user?.id) throw new Error("Unauthorized")
+  const guard = await requirePermission("MANAGE_TRACKING")
+  if (!guard.ok) {
+    return { success: false, message: guard.message }
+  }
 
   try {
     await prisma.$transaction(
@@ -647,15 +648,9 @@ export async function processBulkTrackingAction(
   fallbackSeasonId?: string | null
 ) {
   try {
-    const session = await auth()
-    if (!session?.user?.id) {
-      return { success: false, message: "Unauthorized" }
-    }
-    const role = session.user.role
-    const permissions = session.user.permissions || []
-    const canManage = role === "SUPER_ADMIN" || permissions.includes("MANAGE_TRACKING")
-    if (!canManage) {
-      return { success: false, message: "Forbidden: Anda tidak memiliki izin Kelola Tracking" }
+    const guard = await requirePermission("MANAGE_TRACKING")
+    if (!guard.ok) {
+      return { success: false, message: guard.message }
     }
 
     // STRICT server-side Zod re-validation

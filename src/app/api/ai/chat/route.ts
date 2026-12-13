@@ -13,7 +13,7 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json()
-    const { message, history, customApiKey, selectedModel } = body
+    const { message, history, customApiKey, selectedModel, currentPath } = body
 
     if (!message || typeof message !== "string" || message.trim() === "") {
       return NextResponse.json(
@@ -37,6 +37,11 @@ export async function POST(req: Request) {
         ? selectedModel.trim()
         : undefined
 
+    const safeCurrentPath =
+      typeof currentPath === "string" && currentPath.startsWith("/")
+        ? currentPath.slice(0, 120)
+        : undefined
+
     const result = await processAiInventoryChat(
       message.trim(),
       chatHistory,
@@ -47,7 +52,8 @@ export async function POST(req: Request) {
         name: liveUser.name,
         role: liveUser.role,
         permissions: liveUser.permissions,
-      }
+      },
+      safeCurrentPath
     )
 
     return NextResponse.json({

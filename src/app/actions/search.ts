@@ -20,9 +20,14 @@ export async function globalSearchAll(query: string) {
     "CREATE_HANDOVER",
     "DELETE_HANDOVER",
   ]);
+  const canSearchLabTest = hasAnyPermission(user.role, user.permissions, [
+    "VIEW_LAB_TEST",
+    "MANAGE_LAB_TEST",
+    "UPDATE_LAB_TEST_RESULT",
+  ]);
 
-  // 1. Run queries concurrently across permitted tables
-  const [trackingData, inventoryData, handoverData] = await Promise.all([
+  // 1. Run queries concurrently across permitted tables (exclude Base64 imageUrl)
+  const [trackingData, inventoryData, handoverData, labTestData] = await Promise.all([
     canSearchTracking
       ? prisma.purchaseTracking.findMany({
           where: {
@@ -34,7 +39,14 @@ export async function globalSearchAll(query: string) {
           },
           distinct: ["batchId"],
           take: 5,
-          include: { season: true }
+          select: {
+            id: true,
+            batchId: true,
+            article: true,
+            modelName: true,
+            poNumber: true,
+            season: { select: { name: true } },
+          },
         })
       : Promise.resolve([]),
     prisma.outsole.findMany({
@@ -53,7 +65,31 @@ export async function globalSearchAll(query: string) {
           },
           take: 5,
         })
-      : Promise.resolve([])
+      : Promise.resolve([]),
+    canSearchLabTest
+      ? prisma.labTest.findMany({
+          where: {
+            OR: [
+              { model: { contains: query, mode: "insensitive" } },
+              { stage: { contains: query, mode: "insensitive" } },
+              { size: { contains: query, mode: "insensitive" } },
+              { recipient: { contains: query, mode: "insensitive" } },
+              { resultNote: { contains: query, mode: "insensitive" } },
+            ],
+          },
+          take: 5,
+          orderBy: { updatedAt: "desc" },
+          select: {
+            id: true,
+            model: true,
+            stage: true,
+            size: true,
+            handoverStatus: true,
+            resultStatus: true,
+            recipient: true,
+          },
+        })
+      : Promise.resolve([]),
   ]);
 
   // 2. Normalize and format the results into a single universal array
@@ -102,6 +138,18 @@ export async function globalSearchAll(query: string) {
       module: "Handover",
       badgeColor: "bg-orange-100 text-orange-800",
       url: `/handover?highlight=${item.id}`,
+    });
+  });
+
+  labTestData.forEach((item) => {
+    results.push({
+      id: `lab-${item.id}`,
+      originalId: item.id,
+      title: `${item.model} (${item.stage} • Size ${item.size})`,
+      subtitle: `Status: ${item.resultStatus} | ${item.handoverStatus === "AT_LAB" ? "Di Lab" : "Di CE"}${item.recipient ? ` | CE: ${item.recipient}` : ""}`,
+      module: "Lab Test",
+      badgeColor: "bg-emerald-100 text-emerald-800",
+      url: "/lab-test",
     });
   });
 

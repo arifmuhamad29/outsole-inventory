@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { getLiveSessionUser } from "@/lib/auth-guard"
 import prisma from "@/lib/prisma"
 import { buildInventoryWhereClause } from "@/lib/inventory-search"
 
 export async function GET(req: Request) {
   try {
-    const session = await auth()
-    if (!session?.user?.id) {
+    const liveUser = await getLiveSessionUser()
+    if (!liveUser) {
       return NextResponse.json({ success: false, message: "Unauthorized" }, { status: 401 })
     }
 

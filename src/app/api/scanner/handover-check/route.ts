@@ -1,15 +1,16 @@
 import { NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { getLiveSessionUser } from "@/lib/auth-guard"
+import { hasPermission } from "@/lib/permissions"
 import prisma from "@/lib/prisma"
 
 export async function POST(req: Request) {
   try {
-    const session = await auth()
-    if (!session?.user?.id) {
+    const liveUser = await getLiveSessionUser()
+    if (!liveUser) {
       return NextResponse.json({ success: false, message: "Unauthorized" }, { status: 401 })
     }
 
-    if (session.user.role !== "SUPER_ADMIN" && !session.user.permissions?.includes("CREATE_HANDOVER")) {
+    if (!hasPermission(liveUser.role, liveUser.permissions, "CREATE_HANDOVER")) {
       return NextResponse.json({ success: false, message: "Forbidden: Anda tidak memiliki izin kelola Handover" }, { status: 403 })
     }
 

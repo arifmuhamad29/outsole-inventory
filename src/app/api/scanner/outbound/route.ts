@@ -1,15 +1,16 @@
 import { NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { getLiveSessionUser } from "@/lib/auth-guard"
+import { hasPermission } from "@/lib/permissions"
 import { outboundSchema } from "@/schemas/inventory"
 import { InventoryService } from "@/services/inventory.service"
 
 export async function POST(req: Request) {
   try {
-    const session = await auth()
-    if (!session?.user?.id) {
+    const liveUser = await getLiveSessionUser()
+    if (!liveUser) {
       return NextResponse.json({ success: false, message: "Unauthorized" }, { status: 401 })
     }
-    if (session.user.role !== "SUPER_ADMIN" && !session.user.permissions?.includes("MANAGE_OUTBOUND")) {
+    if (!hasPermission(liveUser.role, liveUser.permissions, "MANAGE_OUTBOUND")) {
       return NextResponse.json({ success: false, message: "Forbidden: Anda tidak memiliki izin Kelola Outbound" }, { status: 403 })
     }
     const body = await req.json()
@@ -23,7 +24,7 @@ export async function POST(req: Request) {
       }, { status: 400 })
     }
 
-    const result = await InventoryService.processOutbound(parsed.data, session.user.id)
+    const result = await InventoryService.processOutbound(parsed.data, liveUser.id)
     
     return NextResponse.json({
       success: true,
