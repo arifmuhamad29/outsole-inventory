@@ -38,54 +38,80 @@ export default async function DashboardPage(props: { searchParams: SearchParams 
   const endOfToday = new Date()
   endOfToday.setHours(23, 59, 59, 999)
 
-  // Fetch Aggregations sequentially to prevent connection pool exhaustion on Supabase
-  const outsoleCount = await prisma.outsole.count({ where: { isActive: true } })
-  const toolingCount = await prisma.toolingItem.count()
-  const bpmCount = await prisma.bpmTfmStock.count()
-  const outsoleLowStock = await prisma.outsole.count({ where: { isActive: true, stock: { lt: 2 } } })
-  const bpmLowStock = await prisma.bpmTfmStock.count({ where: { devStock: { lt: 2 } } })
-  
-  const todayHandovers = await prisma.handover.count({
-    where: {
-      date: {
-        gte: startOfToday,
-        lte: endOfToday
-      }
-    }
-  })
+  // Run 1 combined SQL count query + 3 list queries concurrently (reduces 10 sequential round-trips to 1 parallel batch)
+  const [countsRows, recentTransactionsRaw, recentHandoversRaw, last7DaysHandovers] =
+    await Promise.all([
+      prisma.$queryRaw<
+        Array<{
+          outsoleCount: number
+          toolingCount: number
+          bpmCount: number
+          outsoleLowStock: number
+          bpmLowStock: number
+          todayHandovers: number
+          recentInbound: number
+        }>
+      >`
+        SELECT
+          (SELECT COUNT(*)::int FROM "Outsole" WHERE "isActive" = true) AS "outsoleCount",
+          (SELECT COUNT(*)::int FROM "ToolingItem") AS "toolingCount",
+          (SELECT COUNT(*)::int FROM "BpmTfmStock") AS "bpmCount",
+          (SELECT COUNT(*)::int FROM "Outsole" WHERE "isActive" = true AND "stock" < 2) AS "outsoleLowStock",
+          (SELECT COUNT(*)::int FROM "BpmTfmStock" WHERE "devStock" < 2) AS "bpmLowStock",
+          (SELECT COUNT(*)::int FROM "Handover" WHERE "date" >= ${startOfToday} AND "date" <= ${endOfToday}) AS "todayHandovers",
+          (SELECT COUNT(*)::int FROM "Transaction" WHERE "type" = 'INBOUND'::"TransactionType") AS "recentInbound"
+      `,
+      prisma.transaction.findMany({
+        take: 20,
+        orderBy: { createdAt: "desc" },
+        include: {
+          user: { select: { name: true } },
+          outsole: {
+            select: { qrCode: true, model: true, article: true, color: true, size: true },
+          },
+        },
+      }),
+      prisma.handover.findMany({
+        take: 20,
+        orderBy: { date: "desc" },
+        include: {
+          items: {
+            take: 1,
+            select: { toolName: true, qty: true, satuan: true, remark: true, size: true },
+          },
+        },
+      }),
+      prisma.handover.findMany({
+        where: {
+          date: {
+            gte: chartStart,
+            lte: chartEnd,
+          },
+        },
+        include: {
+          items: { select: { toolName: true, qty: true, size: true, type: true } },
+        },
+      }),
+    ])
 
-  const recentInbound = await prisma.transaction.count({
-    where: { type: 'INBOUND' }
-  })
-
-  const recentTransactionsRaw = await prisma.transaction.findMany({
-    take: 20,
-    orderBy: { createdAt: 'desc' },
-    include: {
-      user: { select: { name: true } },
-      outsole: { select: { qrCode: true, model: true, article: true, color: true, size: true } }
-    }
-  })
-
-  const recentHandoversRaw = await prisma.handover.findMany({
-    take: 20,
-    orderBy: { date: 'desc' },
-    include: {
-      items: { take: 1, select: { toolName: true, qty: true, satuan: true, remark: true, size: true } }
-    }
-  })
-  
-  const last7DaysHandovers = await prisma.handover.findMany({
-    where: {
-      date: {
-        gte: chartStart,
-        lte: chartEnd
-      }
-    },
-    include: {
-      items: { select: { toolName: true, qty: true, size: true, type: true } }
-    }
-  })
+  const counts = countsRows[0] ?? {
+    outsoleCount: 0,
+    toolingCount: 0,
+    bpmCount: 0,
+    outsoleLowStock: 0,
+    bpmLowStock: 0,
+    todayHandovers: 0,
+    recentInbound: 0,
+  }
+  const {
+    outsoleCount,
+    toolingCount,
+    bpmCount,
+    outsoleLowStock,
+    bpmLowStock,
+    todayHandovers,
+    recentInbound,
+  } = counts
 
   const totalSkus = outsoleCount + toolingCount + bpmCount
   const lowStockCount = outsoleLowStock + bpmLowStock
