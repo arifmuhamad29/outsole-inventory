@@ -178,3 +178,54 @@ export async function getInventoryPageData(query: InventoryFilterQuery) {
   }
 }
 
+export type ActiveOutsoleOption = {
+  id: string
+  qrCode: string
+  model: string
+  article: string
+  component: string
+  color: string
+  size: string
+  stock: number
+}
+
+export const getCachedActiveOutsoleOptions = unstable_cache(
+  async (): Promise<ActiveOutsoleOption[]> => {
+    return await prisma.outsole.findMany({
+      where: { isActive: true },
+      select: {
+        id: true,
+        qrCode: true,
+        model: true,
+        article: true,
+        component: true,
+        color: true,
+        size: true,
+        stock: true,
+      },
+      orderBy: { updatedAt: "desc" },
+    })
+  },
+  ["active-outsole-options-v1"],
+  {
+    revalidate: 120,
+    tags: [CACHE_TAGS.INVENTORY],
+  }
+)
+
+export const getCachedDistinctOutsoleModels = unstable_cache(
+  async (): Promise<string[]> => {
+    const dbModels = await prisma.outsole.findMany({
+      distinct: ["model"],
+      select: { model: true },
+      where: { model: { not: "" } },
+    })
+    return dbModels.map((m) => m.model)
+  },
+  ["distinct-outsole-models-v1"],
+  {
+    revalidate: 300,
+    tags: [CACHE_TAGS.INVENTORY],
+  }
+)
+

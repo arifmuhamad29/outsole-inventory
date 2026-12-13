@@ -192,6 +192,8 @@ export function PublicTrackingView() {
                         <img 
                           src={entry.imageUrl} 
                           alt={entry.article} 
+                          loading="lazy"
+                          decoding="async"
                           className="h-full w-full object-cover cursor-pointer hover:scale-105 transition" 
                           onClick={() => {
                             setSelectedImage(entry.imageUrl)

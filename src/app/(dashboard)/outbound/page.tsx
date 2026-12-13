@@ -1,5 +1,5 @@
 import { OutboundClient } from "./components/outbound-client"
-import prisma from "@/lib/prisma"
+import { getCachedActiveOutsoleOptions } from "@/lib/inventory-cache"
 import { getLiveSessionUser } from "@/lib/auth-guard"
 import { hasPermission } from "@/lib/permissions"
 import { redirect } from "next/navigation"
@@ -12,20 +12,7 @@ export default async function OutboundPage() {
     redirect("/")
   }
 
-  const outsoles = await prisma.outsole.findMany({
-    where: { isActive: true },
-    select: {
-      id: true,
-      qrCode: true,
-      model: true,
-      article: true,
-      component: true,
-      color: true,
-      size: true,
-      stock: true
-    },
-    orderBy: { updatedAt: "desc" }
-  })
+  const outsoles = await getCachedActiveOutsoleOptions()
 
   return <OutboundClient outsoles={outsoles} />
 }

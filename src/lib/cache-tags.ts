@@ -8,6 +8,8 @@ export const CACHE_TAGS = {
   SHOE_LAST: "shoe-last",
   INVENTORY: "inventory",
   TRACKING: "tracking",
+  CONFORM: "conform",
+  HANDOVER: "handover",
   USERS: "users",
 } as const
 

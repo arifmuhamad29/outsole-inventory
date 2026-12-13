@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ToolingHandoverForm } from "./tooling-form"
 import { OutsoleHandoverForm } from "./outsole-form"
-import prisma from "@/lib/prisma"
+import { getCachedActiveOutsoleOptions } from "@/lib/inventory-cache"
 import { getLiveSessionUser } from "@/lib/auth-guard"
 import { hasPermission } from "@/lib/permissions"
 import { redirect } from "next/navigation"
@@ -16,20 +16,7 @@ export default async function NewHandoverPage() {
   if (!liveUser || !hasPermission(liveUser.role, liveUser.permissions, "CREATE_HANDOVER")) {
     redirect("/")
   }
-  const outsoles = await prisma.outsole.findMany({
-    where: { isActive: true },
-    select: {
-      id: true,
-      qrCode: true,
-      model: true,
-      article: true,
-      component: true,
-      color: true,
-      size: true,
-      stock: true
-    },
-    orderBy: { updatedAt: "desc" }
-  })
+  const outsoles = await getCachedActiveOutsoleOptions()
 
   return (
     <div className="flex flex-col space-y-6 p-6 max-w-5xl mx-auto">

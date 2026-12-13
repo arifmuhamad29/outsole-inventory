@@ -1,5 +1,5 @@
 import { AdjustmentForm } from "@/components/features/adjustment-form"
-import prisma from "@/lib/prisma"
+import { getCachedActiveOutsoleOptions } from "@/lib/inventory-cache"
 import { getLiveSessionUser } from "@/lib/auth-guard"
 import { hasPermission } from "@/lib/permissions"
 import { redirect } from "next/navigation"
@@ -10,19 +10,7 @@ export default async function AdjustmentPage() {
     redirect("/")
   }
 
-  const outsoles = await prisma.outsole.findMany({
-    where: { isActive: true },
-    select: {
-      id: true,
-      qrCode: true,
-      model: true,
-      article: true,
-      color: true,
-      size: true,
-      stock: true
-    },
-    orderBy: { updatedAt: "desc" }
-  })
+  const outsoles = await getCachedActiveOutsoleOptions()
 
   return (
     <div className="space-y-6">

@@ -2,8 +2,11 @@
 
 import { requirePermission } from "@/lib/auth-guard"
 import prisma from "@/lib/prisma"
+import { Prisma } from "@prisma/client"
 import { createNotification } from "./notification"
-import { revalidatePath } from "next/cache"
+import { revalidatePath, unstable_cache } from "next/cache"
+import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags"
+import { resolvePublicTrackingImageUrl } from "@/lib/tracking-image"
 
 export interface ConformEntryInput {
   article: string
@@ -53,58 +56,58 @@ export async function getConformHistories(params?: {
   const guard = await requirePermission(["VIEW_TRACKING", "MANAGE_TRACKING"])
   if (!guard.ok) throw new Error(guard.message)
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const where: any = {}
+  const allEntries = await getCachedConformEntries()
+
+  let entries = [...allEntries].sort((a, b) => {
+    const confirmDiff = b.confirmDate.getTime() - a.confirmDate.getTime()
+    if (confirmDiff !== 0) return confirmDiff
+    if (b.submissionNo !== a.submissionNo) return b.submissionNo - a.submissionNo
+    return b.createdAt.getTime() - a.createdAt.getTime()
+  })
 
   if (params?.status && params.status !== "ALL") {
-    where.status = params.status
+    entries = entries.filter((e) => e.status === params.status)
   }
 
   if (params?.article && params.article.trim() !== "") {
-    where.article = { contains: params.article.trim(), mode: "insensitive" }
+    const art = params.article.trim().toLowerCase()
+    entries = entries.filter((e) => e.article.toLowerCase().includes(art))
   }
 
   if (params?.search && params.search.trim() !== "") {
-    const s = params.search.trim()
-    where.OR = [
-      { article: { contains: s, mode: "insensitive" } },
-      { modelName: { contains: s, mode: "insensitive" } },
-      { projectDev: { contains: s, mode: "insensitive" } },
-      { supplier: { contains: s, mode: "insensitive" } },
-      { midsoleSupplier: { contains: s, mode: "insensitive" } },
-      { outsoleSupplier: { contains: s, mode: "insensitive" } },
-      { wedgeSupplier: { contains: s, mode: "insensitive" } },
-      { crSupplier: { contains: s, mode: "insensitive" } },
-      { notes: { contains: s, mode: "insensitive" } },
-      { devFeedback: { contains: s, mode: "insensitive" } },
-    ]
+    const s = params.search.trim().toLowerCase()
+    entries = entries.filter(
+      (e) =>
+        e.article.toLowerCase().includes(s) ||
+        (e.modelName && e.modelName.toLowerCase().includes(s)) ||
+        e.projectDev.toLowerCase().includes(s) ||
+        (e.supplier && e.supplier.toLowerCase().includes(s)) ||
+        (e.midsoleSupplier && e.midsoleSupplier.toLowerCase().includes(s)) ||
+        (e.outsoleSupplier && e.outsoleSupplier.toLowerCase().includes(s)) ||
+        (e.wedgeSupplier && e.wedgeSupplier.toLowerCase().includes(s)) ||
+        (e.crSupplier && e.crSupplier.toLowerCase().includes(s)) ||
+        (e.notes && e.notes.toLowerCase().includes(s)) ||
+        (e.devFeedback && e.devFeedback.toLowerCase().includes(s))
+    )
   }
 
-  const entries = await prisma.colorConformHistory.findMany({
-    where,
-    orderBy: [
-      { confirmDate: "desc" },
-      { submissionNo: "desc" },
-      { createdAt: "desc" }
-    ],
-  })
-
-  // Summary counts
-  const totalCount = await prisma.colorConformHistory.count()
-  const pendingCount = await prisma.colorConformHistory.count({ where: { status: "PENDING" } })
-  const approvedCount = await prisma.colorConformHistory.count({ 
-    where: { status: { in: ["APPROVED", "APPROVED_WITH_NOTE"] } } 
-  })
-  const rejectedCount = await prisma.colorConformHistory.count({ where: { status: "REJECTED" } })
+  let pendingCount = 0
+  let approvedCount = 0
+  let rejectedCount = 0
+  for (const e of allEntries) {
+    if (e.status === "PENDING") pendingCount += 1
+    else if (e.status === "APPROVED" || e.status === "APPROVED_WITH_NOTE") approvedCount += 1
+    else if (e.status === "REJECTED") rejectedCount += 1
+  }
 
   return {
     entries,
     stats: {
-      total: totalCount,
+      total: allEntries.length,
       pending: pendingCount,
       approved: approvedCount,
       rejected: rejectedCount,
-    }
+    },
   }
 }
 
@@ -115,10 +118,11 @@ export async function getConformTimelineByArticle(article: string) {
   const guard = await requirePermission(["VIEW_TRACKING", "MANAGE_TRACKING"])
   if (!guard.ok) throw new Error(guard.message)
 
-  return await prisma.colorConformHistory.findMany({
-    where: { article: { equals: article.trim(), mode: "insensitive" } },
-    orderBy: { submissionNo: "asc" }
-  })
+  const target = article.trim().toLowerCase()
+  const allEntries = await getCachedConformEntries()
+  return allEntries
+    .filter((e) => e.article.trim().toLowerCase() === target)
+    .sort((a, b) => a.submissionNo - b.submissionNo)
 }
 
 // ==========================================
@@ -129,27 +133,7 @@ export async function getArticlesFromTracking() {
   const guard = await requirePermission(["VIEW_TRACKING", "MANAGE_TRACKING"])
   if (!guard.ok) throw new Error(guard.message)
 
-  const trackingRows = await prisma.purchaseTracking.findMany({
-    distinct: ["article"],
-    orderBy: { article: "asc" },
-    select: {
-      batchId: true,
-      article: true,
-      modelName: true,
-      supplier: true,
-      midsoleColor: true,
-      midsoleMaterial: true,
-      outsoleColor: true,
-      outsoleMaterial: true,
-      wedgeColor: true,
-      wedgeMaterial: true,
-      crDeviceColor: true,
-      crDeviceMaterial: true,
-      imageUrl: true,
-    }
-  })
-
-  return trackingRows
+  return await getCachedTrackingRows()
 }
 
 // ==========================================
@@ -217,6 +201,7 @@ export async function createConformEntry(data: ConformEntryInput) {
     console.error("Failed to create notification", err)
   }
 
+  invalidateCacheTags(CACHE_TAGS.CONFORM)
   revalidatePath("/conform-history")
   revalidatePath("/tracking")
 
@@ -283,6 +268,7 @@ export async function updateConformEntry(id: string, data: Partial<ConformEntryI
     }
   }
 
+  invalidateCacheTags(CACHE_TAGS.CONFORM)
   revalidatePath("/conform-history")
   revalidatePath("/tracking")
 
@@ -300,6 +286,7 @@ export async function deleteConformEntry(id: string) {
     where: { id }
   })
 
+  invalidateCacheTags(CACHE_TAGS.CONFORM)
   revalidatePath("/conform-history")
   revalidatePath("/tracking")
 
@@ -378,54 +365,119 @@ export interface ComponentColorGroupSummary {
 }
 
 // ==========================================
-// CACHE FOR TRACKING ARTICLES (30s TTL)
+// CACHED READS FOR TRACKING & CONFORM ENTRIES
 // ==========================================
-let cachedTrackingRows: {
-  timestamp: number
-  data: Array<{
-    batchId: string
-    article: string
-    modelName: string | null
-    supplier: string | null
-    midsoleColor: string | null
-    outsoleColor: string | null
-    wedgeColor: string | null
-    crDeviceColor: string | null
-    imageUrl: string | null
-  }>
-} | null = null
-
 export async function clearTrackingCache() {
-  cachedTrackingRows = null
+  invalidateCacheTags(CACHE_TAGS.TRACKING)
 }
 
+const getCachedTrackingRowsRaw = unstable_cache(
+  async () => {
+    const rows = await prisma.purchaseTracking.findMany({
+      distinct: ["article"],
+      orderBy: { article: "asc" },
+      select: {
+        batchId: true,
+        article: true,
+        modelName: true,
+        supplier: true,
+        midsoleColor: true,
+        midsoleMaterial: true,
+        outsoleColor: true,
+        outsoleMaterial: true,
+        wedgeColor: true,
+        wedgeMaterial: true,
+        crDeviceColor: true,
+        crDeviceMaterial: true,
+        updatedAt: true,
+      },
+    })
+
+    const batchIds = Array.from(new Set(rows.map((r) => r.batchId)))
+    const imageMetaRows =
+      batchIds.length > 0
+        ? await prisma.$queryRaw<
+            Array<{
+              batchId: string
+              hasImage: boolean
+              externalImageUrl: string | null
+            }>
+          >`
+            SELECT DISTINCT ON ("batchId")
+              "batchId",
+              TRUE AS "hasImage",
+              CASE
+                WHEN "imageUrl" LIKE 'http://%' OR "imageUrl" LIKE 'https://%' THEN "imageUrl"
+                ELSE NULL
+              END AS "externalImageUrl"
+            FROM "PurchaseTracking"
+            WHERE "batchId" IN (${Prisma.join(batchIds)})
+              AND "imageUrl" IS NOT NULL
+              AND "imageUrl" <> ''
+            ORDER BY "batchId", "updatedAt" DESC
+          `
+        : []
+
+    const imageMetaMap = new Map(imageMetaRows.map((m) => [m.batchId, m] as const))
+
+    return rows.map(({ updatedAt, ...row }) => {
+      const meta = imageMetaMap.get(row.batchId)
+      return {
+        ...row,
+        imageUrl: resolvePublicTrackingImageUrl({
+          batchId: row.batchId,
+          hasImage: Boolean(meta?.hasImage),
+          externalImageUrl: meta?.externalImageUrl,
+          updatedAt,
+        }),
+      }
+    })
+  },
+  ["conform-tracking-rows-v1"],
+  {
+    revalidate: 120,
+    tags: [CACHE_TAGS.TRACKING],
+  }
+)
+
 async function getCachedTrackingRows() {
-  const now = Date.now()
-  if (cachedTrackingRows && (now - cachedTrackingRows.timestamp < 30000)) {
-    return cachedTrackingRows.data
-  }
+  return await getCachedTrackingRowsRaw()
+}
 
-  const rows = await prisma.purchaseTracking.findMany({
-    distinct: ["article"],
-    orderBy: { article: "asc" },
-    select: {
-      batchId: true,
-      article: true,
-      modelName: true,
-      supplier: true,
-      midsoleColor: true,
-      outsoleColor: true,
-      wedgeColor: true,
-      crDeviceColor: true,
-      imageUrl: true,
-    }
-  })
+const getCachedConformEntriesRaw = unstable_cache(
+  async () => {
+    const entries = await prisma.colorConformHistory.findMany({
+      orderBy: [
+        { confirmDate: "asc" },
+        { submissionNo: "asc" },
+        { createdAt: "asc" },
+      ],
+    })
 
-  cachedTrackingRows = {
-    timestamp: now,
-    data: rows,
+    return entries.map((e) => ({
+      ...e,
+      confirmDate: e.confirmDate.toISOString(),
+      approvalDate: e.approvalDate ? e.approvalDate.toISOString() : null,
+      createdAt: e.createdAt.toISOString(),
+      updatedAt: e.updatedAt.toISOString(),
+    }))
+  },
+  ["conform-entries-v1"],
+  {
+    revalidate: 120,
+    tags: [CACHE_TAGS.CONFORM],
   }
-  return rows
+)
+
+async function getCachedConformEntries() {
+  const entries = await getCachedConformEntriesRaw()
+  return entries.map((e) => ({
+    ...e,
+    confirmDate: new Date(e.confirmDate),
+    approvalDate: e.approvalDate ? new Date(e.approvalDate) : null,
+    createdAt: new Date(e.createdAt),
+    updatedAt: new Date(e.updatedAt),
+  }))
 }
 
 // ==========================================
@@ -499,17 +551,19 @@ export async function getGroupedConformArticles(params?: {
   const guard = await requirePermission(["VIEW_TRACKING", "MANAGE_TRACKING"])
   if (!guard.ok) throw new Error(guard.message)
 
-  // Parallel fetch: all conform histories and cached tracking rows
-  const [allEntries, trackingRows] = await Promise.all([
-    prisma.colorConformHistory.findMany({
-      orderBy: [
-        { confirmDate: "desc" },
-        { submissionNo: "desc" },
-        { createdAt: "desc" }
-      ]
-    }),
+  // Parallel fetch: cached conform histories and cached tracking rows
+  const [allEntriesAsc, trackingRows] = await Promise.all([
+    getCachedConformEntries(),
     getCachedTrackingRows()
   ])
+
+  // Preserve descending order so firstEntry picks the newest conform entry per article
+  const allEntries = [...allEntriesAsc].sort((a, b) => {
+    const confirmDiff = b.confirmDate.getTime() - a.confirmDate.getTime()
+    if (confirmDiff !== 0) return confirmDiff
+    if (b.submissionNo !== a.submissionNo) return b.submissionNo - a.submissionNo
+    return b.createdAt.getTime() - a.createdAt.getTime()
+  })
 
   const { modelCompColorEntries } = buildConformIndexes(allEntries)
 
@@ -757,54 +811,37 @@ export async function getArticleConformDetails(article: string) {
 
   const cleanArticle = article.trim().toUpperCase()
 
-  const tracking = await prisma.purchaseTracking.findFirst({
-    where: { article: { equals: cleanArticle, mode: "insensitive" } },
-    select: {
-      batchId: true,
-      article: true,
-      modelName: true,
-      supplier: true,
-      midsoleColor: true,
-      outsoleColor: true,
-      wedgeColor: true,
-      crDeviceColor: true,
-      imageUrl: true,
-    }
-  })
+  // All tracking articles & conform entries from cache
+  const [allTracking, allEntries] = await Promise.all([
+    getCachedTrackingRows(),
+    getCachedConformEntries(),
+  ])
 
-  const modelUpper = (tracking?.modelName || "").trim().toUpperCase()
-
-  // All tracking articles for shared component lookup (cached)
-  const allTracking = await getCachedTrackingRows()
   const trackingMap = new Map<string, typeof allTracking[0]>()
   for (const t of allTracking) {
     trackingMap.set(t.article.toUpperCase(), t)
   }
 
-  const modelArticles = modelUpper && modelUpper !== "-"
-    ? allTracking.filter(t => (t.modelName || "").trim().toUpperCase() === modelUpper).map(t => t.article)
-    : []
+  const tracking = trackingMap.get(cleanArticle)
+  const modelUpper = (tracking?.modelName || "").trim().toUpperCase()
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const orConditions: any[] = [
-    { article: { equals: cleanArticle, mode: "insensitive" } }
-  ]
-  if (modelUpper && modelUpper !== "-") {
-    orConditions.push({ modelName: { equals: modelUpper, mode: "insensitive" } })
-    if (modelArticles.length > 0) {
-      orConditions.push({ article: { in: modelArticles, mode: "insensitive" } })
+  const modelArticlesSet = new Set(
+    modelUpper && modelUpper !== "-"
+      ? allTracking
+          .filter((t) => (t.modelName || "").trim().toUpperCase() === modelUpper)
+          .map((t) => t.article.trim().toUpperCase())
+      : []
+  )
+
+  const rawEntries = allEntries.filter((e) => {
+    const eArtUpper = e.article.trim().toUpperCase()
+    const eModelUpper = (e.modelName || "").trim().toUpperCase()
+    if (eArtUpper === cleanArticle) return true
+    if (modelUpper && modelUpper !== "-") {
+      if (eModelUpper === modelUpper) return true
+      if (modelArticlesSet.has(eArtUpper)) return true
     }
-  }
-
-  const rawEntries = await prisma.colorConformHistory.findMany({
-    where: {
-      OR: orConditions
-    },
-    orderBy: [
-      { confirmDate: "asc" },
-      { submissionNo: "asc" },
-      { createdAt: "asc" }
-    ]
+    return false
   })
 
   // Build rounds for each of the 4 components
@@ -1030,6 +1067,7 @@ export async function submitComponentCfmRound(data: ComponentCfmInput) {
     console.error("Failed to create notification", err)
   }
 
+  invalidateCacheTags(CACHE_TAGS.CONFORM)
   revalidatePath("/conform-history")
   revalidatePath("/tracking")
 
@@ -1082,6 +1120,7 @@ export async function reviewComponentCfmRound(id: string, data: {
     )
   } catch {}
 
+  invalidateCacheTags(CACHE_TAGS.CONFORM)
   revalidatePath("/conform-history")
   revalidatePath("/tracking")
 
@@ -1126,6 +1165,7 @@ export async function updateArticleDevAndSupplier(data: {
     }
   }
 
+  invalidateCacheTags(CACHE_TAGS.CONFORM, CACHE_TAGS.TRACKING)
   revalidatePath("/conform-history")
   revalidatePath("/tracking")
   return { success: true, message: "Developer & Vendor berhasil diperbarui" }
@@ -1145,16 +1185,10 @@ export async function getGroupedComponentColorSummaries(params?: {
   const guard = await requirePermission(["VIEW_TRACKING", "MANAGE_TRACKING"])
   if (!guard.ok) throw new Error(guard.message)
 
-  // Fetch cached tracking rows and conform histories in parallel
+  // Fetch cached tracking rows and cached conform histories in parallel
   const [trackingRows, allEntries] = await Promise.all([
     getCachedTrackingRows(),
-    prisma.colorConformHistory.findMany({
-      orderBy: [
-        { confirmDate: "asc" },
-        { submissionNo: "asc" },
-        { createdAt: "asc" }
-      ]
-    })
+    getCachedConformEntries(),
   ])
 
   const { modelCompColorEntries, articleCompColorEntries } = buildConformIndexes(allEntries)
@@ -1409,14 +1443,8 @@ export async function getComponentColorGroupDetails(groupId: string) {
     }
   }
 
-  // 2. Conform entries for this group
-  const allEntries = await prisma.colorConformHistory.findMany({
-    orderBy: [
-      { confirmDate: "asc" },
-      { submissionNo: "asc" },
-      { createdAt: "asc" }
-    ]
-  })
+  // 2. Conform entries for this group (cached)
+  const allEntries = await getCachedConformEntries()
 
   const articleList = matchedArticles.map(a => a.article)
 
@@ -1586,6 +1614,7 @@ export async function submitSharedComponentColorRound(data: {
     )
   } catch {}
 
+  invalidateCacheTags(CACHE_TAGS.CONFORM)
   revalidatePath("/conform-history")
   revalidatePath("/tracking")
 
@@ -1650,6 +1679,7 @@ export async function updateComponentGroupDevAndSupplier(data: {
     } catch {}
   }
 
+  invalidateCacheTags(CACHE_TAGS.CONFORM, CACHE_TAGS.TRACKING)
   revalidatePath("/conform-history")
   revalidatePath("/tracking")
   return { success: true, message: "Developer & Vendor berhasil diperbarui untuk komponen ini" }

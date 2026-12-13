@@ -2,8 +2,9 @@
 
 import prisma from "@/lib/prisma"
 import crypto from "crypto"
-import { revalidatePath } from "next/cache"
+import { revalidatePath, unstable_cache } from "next/cache"
 import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags"
+import { getCachedHandovers } from "@/lib/handover-cache"
 import { requirePermission } from "@/lib/auth-guard"
 import { createNotification } from "./notification"
 
@@ -90,38 +91,59 @@ export async function getAvailableSizesAction(
   }
 }
 
-export async function getShoeModels(): Promise<string[]> {
-  try {
+const getCachedHandoverShoeModels = unstable_cache(
+  async () => {
     const models = await prisma.shoeModel.findMany({
       select: { name: true },
-      orderBy: { name: "asc" }
+      orderBy: { name: "asc" },
     })
-    
-    return models.map(m => m.name)
+    return models.map((m) => m.name)
+  },
+  ["handover-shoe-models-v1"],
+  {
+    revalidate: 300,
+    tags: [CACHE_TAGS.TOOLING],
+  }
+)
+
+export async function getShoeModels(): Promise<string[]> {
+  try {
+    return await getCachedHandoverShoeModels()
   } catch (error) {
     console.error("Error fetching shoe models:", error)
     return []
   }
 }
 
-export async function getUniqueCodeLasts(forShoeLast: boolean = false): Promise<string[]> {
-  try {
+const getCachedHandoverCodeLasts = unstable_cache(
+  async (forShoeLast: boolean) => {
     if (forShoeLast) {
       const shoeLasts = await prisma.shoeLast.findMany({
         select: { code: true },
         distinct: ["code"],
-        orderBy: { code: "asc" }
+        orderBy: { code: "asc" },
       })
-      return shoeLasts.map(b => b.code)
+      return shoeLasts.map((b) => b.code)
     }
 
     const bpmStocks = await prisma.bpmTfmStock.findMany({
       select: { codeLast: true },
       distinct: ["codeLast"],
-      orderBy: { codeLast: "asc" }
+      orderBy: { codeLast: "asc" },
     })
-    
-    return bpmStocks.map(b => b.codeLast)
+
+    return bpmStocks.map((b) => b.codeLast)
+  },
+  ["handover-code-lasts-v1"],
+  {
+    revalidate: 300,
+    tags: [CACHE_TAGS.SHOE_LAST, CACHE_TAGS.BPM_TFM],
+  }
+)
+
+export async function getUniqueCodeLasts(forShoeLast: boolean = false): Promise<string[]> {
+  try {
+    return await getCachedHandoverCodeLasts(forShoeLast)
   } catch (error) {
     console.error("Error fetching code lasts:", error)
     return []
@@ -236,7 +258,13 @@ export async function submitHandoverAction(data: HandoverPayload): Promise<{ suc
         }
       }
     }, { timeout: 60000, maxWait: 10000 })
-    invalidateCacheTags(CACHE_TAGS.DASHBOARD, CACHE_TAGS.BPM_TFM, CACHE_TAGS.SHOE_LAST)
+    invalidateCacheTags(
+      CACHE_TAGS.DASHBOARD,
+      CACHE_TAGS.HANDOVER,
+      CACHE_TAGS.BPM_TFM,
+      CACHE_TAGS.SHOE_LAST
+    )
+    revalidatePath("/handover")
     revalidatePath("/(dashboard)/handover")
     revalidatePath("/(dashboard)/bpm-tfm")
 
@@ -258,17 +286,7 @@ export async function getHandoversAction() {
     const guard = await requirePermission(["VIEW_HANDOVER", "CREATE_HANDOVER", "DELETE_HANDOVER"])
     if (!guard.ok) return []
 
-    const handovers = await prisma.handover.findMany({
-      include: {
-        items: true,
-      },
-      orderBy: {
-        createdAt: "desc",
-      },
-    })
-    
-    // Format to plain objects if needed, but Prisma findMany returns plain objects.
-    return handovers
+    return await getCachedHandovers("createdAt")
   } catch (error) {
     console.error("Error fetching handovers:", error)
     return []
@@ -378,7 +396,14 @@ export async function deleteHandoverAction(id: string): Promise<{ success: boole
         where: { id }
       })
     }, { timeout: 60000, maxWait: 10000 })
-    invalidateCacheTags(CACHE_TAGS.DASHBOARD, CACHE_TAGS.INVENTORY, CACHE_TAGS.BPM_TFM, CACHE_TAGS.SHOE_LAST)
+    invalidateCacheTags(
+      CACHE_TAGS.DASHBOARD,
+      CACHE_TAGS.HANDOVER,
+      CACHE_TAGS.INVENTORY,
+      CACHE_TAGS.BPM_TFM,
+      CACHE_TAGS.SHOE_LAST
+    )
+    revalidatePath("/handover")
     revalidatePath("/(dashboard)/handover")
     revalidatePath("/(dashboard)/bpm-tfm")
 
@@ -487,7 +512,7 @@ export async function submitOutsoleHandoverAction(data: OutsoleHandoverScannerPa
         })
       }
     }, { timeout: 60000, maxWait: 10000 });
-    invalidateCacheTags(CACHE_TAGS.DASHBOARD, CACHE_TAGS.INVENTORY)
+    invalidateCacheTags(CACHE_TAGS.DASHBOARD, CACHE_TAGS.HANDOVER, CACHE_TAGS.INVENTORY)
     revalidatePath("/handover");
     revalidatePath("/inventory");
 

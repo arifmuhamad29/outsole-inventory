@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
-import prisma from "@/lib/prisma"
+import { getCachedUserAuthRecord } from "@/lib/auth-guard"
 
 export async function GET() {
   const session = await auth()
@@ -10,10 +10,7 @@ export async function GET() {
   }
   
   try {
-    const liveUser = await prisma.user.findUnique({
-      where: { id: session.user.id },
-      select: { id: true, isDeleted: true, sessionVersion: true }
-    })
+    const liveUser = await getCachedUserAuthRecord(session.user.id)
     
     if (
       !liveUser ||

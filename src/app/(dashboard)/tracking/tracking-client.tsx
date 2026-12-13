@@ -326,7 +326,7 @@ function SortableRow({
             }}
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={entry.imageUrl} alt={entry.article} className="h-full w-full object-cover" />
+            <img src={entry.imageUrl} alt={entry.article} loading="lazy" decoding="async" className="h-full w-full object-cover" />
           </div>
         ) : (
           <div className="h-14 w-14 mx-auto rounded-md bg-muted flex items-center justify-center border">

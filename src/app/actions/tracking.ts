@@ -1,8 +1,13 @@
 "use server"
 
+import { Prisma } from "@prisma/client"
 import { auth } from "@/lib/auth"
 import { getLiveSessionUser } from "@/lib/auth-guard"
 import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags"
+import {
+  isTrackingImageProxyUrl,
+  resolvePublicTrackingImageUrl,
+} from "@/lib/tracking-image"
 import prisma from "@/lib/prisma"
 import { createNotification } from "./notification"
 import { revalidatePath, unstable_cache } from "next/cache"
@@ -100,6 +105,168 @@ export async function deleteSeason(id: string) {
 
 let nullSeasonMigrationChecked = false
 
+const getCachedTrackingEntriesRaw = unstable_cache(
+  async (serializedKey: string) => {
+    const { search, seasonId } = JSON.parse(serializedKey) as {
+      search: string
+      seasonId: string
+    }
+
+    const whereClause: Prisma.PurchaseTrackingWhereInput = {}
+
+    if (seasonId) {
+      whereClause.seasonId = seasonId
+    }
+
+    if (search) {
+      whereClause.OR = [
+        { article: { contains: search, mode: "insensitive" } },
+        { modelName: { contains: search, mode: "insensitive" } },
+        { poNumber: { contains: search, mode: "insensitive" } },
+        { supplier: { contains: search, mode: "insensitive" } },
+      ]
+    }
+
+    // 1. Get unique batch records WITHOUT Base64 imageUrl to keep payload tiny & cacheable
+    const uniqueBatchesForPage = await prisma.purchaseTracking.findMany({
+      where: whereClause,
+      distinct: ["batchId"],
+      orderBy: [{ sortOrder: "asc" }, { createdAt: "desc" }],
+      take: 100, // Safety net to prevent serverless timeout
+      select: {
+        id: true,
+        batchId: true,
+        article: true,
+        modelName: true,
+        genderCategory: true,
+        midsoleMaterial: true,
+        outsoleMaterial: true,
+        midsoleColor: true,
+        outsoleColor: true,
+        wedgeMaterial: true,
+        wedgeColor: true,
+        crDeviceMaterial: true,
+        crDeviceColor: true,
+        bottomTreatment: true,
+        size: true,
+        quantity: true,
+        isOrdered: true,
+        orderStatus: true,
+        poNumber: true,
+        supplier: true,
+        etaDate: true,
+        notes: true,
+        seasonId: true,
+        sortOrder: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    })
+
+    // 2. Fetch detailed size rows and tiny image-presence metadata in parallel
+    const batchIds = uniqueBatchesForPage.map((b) => b.batchId)
+    const [allBatchRows, imageMetaRows] =
+      batchIds.length > 0
+        ? await Promise.all([
+            prisma.purchaseTracking.findMany({
+              where: { batchId: { in: batchIds } },
+              select: { batchId: true, size: true, quantity: true },
+            }),
+            prisma.$queryRaw<
+              Array<{
+                batchId: string
+                hasImage: boolean
+                externalImageUrl: string | null
+              }>
+            >`
+              SELECT DISTINCT ON ("batchId")
+                "batchId",
+                TRUE AS "hasImage",
+                CASE
+                  WHEN "imageUrl" LIKE 'http://%' OR "imageUrl" LIKE 'https://%' THEN "imageUrl"
+                  ELSE NULL
+                END AS "externalImageUrl"
+              FROM "PurchaseTracking"
+              WHERE "batchId" IN (${Prisma.join(batchIds)})
+                AND "imageUrl" IS NOT NULL
+                AND "imageUrl" <> ''
+              ORDER BY "batchId", "updatedAt" DESC
+            `,
+          ])
+        : [[], []]
+
+    const batchSummaryMap = new Map<
+      string,
+      { sizesData: { size: string; quantity: number }[]; totalQuantity: number; totalSizes: number }
+    >()
+    for (const row of allBatchRows) {
+      const existing = batchSummaryMap.get(row.batchId)
+      if (existing) {
+        existing.sizesData.push({ size: row.size, quantity: row.quantity })
+        existing.totalQuantity += row.quantity
+        existing.totalSizes += 1
+      } else {
+        batchSummaryMap.set(row.batchId, {
+          sizesData: [{ size: row.size, quantity: row.quantity }],
+          totalQuantity: row.quantity,
+          totalSizes: 1,
+        })
+      }
+    }
+
+    const imageMetaMap = new Map(
+      imageMetaRows.map((m) => [m.batchId, m] as const)
+    )
+
+    // 3. Merge and serialize Dates to ISO strings for unstable_cache safety
+    const entries = uniqueBatchesForPage.map((batch) => {
+      const summary = batchSummaryMap.get(batch.batchId)
+      const imageMeta = imageMetaMap.get(batch.batchId)
+      return {
+        ...batch,
+        etaDate: batch.etaDate ? batch.etaDate.toISOString() : null,
+        createdAt: batch.createdAt.toISOString(),
+        updatedAt: batch.updatedAt.toISOString(),
+        imageUrl: resolvePublicTrackingImageUrl({
+          batchId: batch.batchId,
+          hasImage: Boolean(imageMeta?.hasImage),
+          externalImageUrl: imageMeta?.externalImageUrl,
+          updatedAt: batch.updatedAt,
+        }),
+        sizesData: summary?.sizesData ?? [],
+        totalQuantity: summary?.totalQuantity ?? 0,
+        totalSizes: summary?.totalSizes ?? 0,
+      }
+    })
+
+    return {
+      entries,
+      totalCount: entries.length,
+      totalPages: 1,
+      currentPage: 1,
+    }
+  },
+  ["tracking-entries-v1"],
+  {
+    revalidate: 60,
+    tags: [CACHE_TAGS.TRACKING],
+  }
+)
+
+function hydrateTrackingEntries(
+  cached: Awaited<ReturnType<typeof getCachedTrackingEntriesRaw>>
+) {
+  return {
+    ...cached,
+    entries: cached.entries.map((entry) => ({
+      ...entry,
+      etaDate: entry.etaDate ? new Date(entry.etaDate) : null,
+      createdAt: new Date(entry.createdAt),
+      updatedAt: new Date(entry.updatedAt),
+    })),
+  }
+}
+
 // ============================
 // FETCH: Get tracking entries (Grouped by Batch)
 // ============================
@@ -123,117 +290,22 @@ export async function getTrackingEntries(params: {
       let defaultSeason = await prisma.season.findUnique({ where: { name: "SS27" } })
       if (!defaultSeason) {
         defaultSeason = await prisma.season.create({ data: { name: "SS27" } })
-        invalidateCacheTags(CACHE_TAGS.TRACKING)
       }
       await prisma.purchaseTracking.updateMany({
         where: { seasonId: null },
         data: { seasonId: defaultSeason.id }
       })
+      invalidateCacheTags(CACHE_TAGS.TRACKING)
     }
     nullSeasonMigrationChecked = true
   }
 
-  const whereClause: import("@prisma/client").Prisma.PurchaseTrackingWhereInput = {}
-
-  if (params.seasonId) {
-    whereClause.seasonId = params.seasonId
-  }
-
-  if (params.search && params.search.trim() !== "") {
-    const searchTerm = params.search.trim()
-    whereClause.OR = [
-      { article: { contains: searchTerm, mode: "insensitive" } },
-      { modelName: { contains: searchTerm, mode: "insensitive" } },
-      { poNumber: { contains: searchTerm, mode: "insensitive" } },
-      { supplier: { contains: searchTerm, mode: "insensitive" } },
-    ]
-  }
-
-  // 1. Get the unique batch records — EXCLUDE imageUrl to prevent massive Base64 payloads
-  const uniqueBatchesForPage = await prisma.purchaseTracking.findMany({
-    where: whereClause,
-    distinct: ["batchId"],
-    orderBy: [{ sortOrder: "asc" }, { createdAt: "desc" }],
-    take: 100, // Safety net to prevent serverless timeout
-    select: {
-      id: true,
-      batchId: true,
-      article: true,
-      modelName: true,
-      genderCategory: true,
-      midsoleMaterial: true,
-      outsoleMaterial: true,
-      midsoleColor: true,
-      outsoleColor: true,
-      wedgeMaterial: true,
-      wedgeColor: true,
-      crDeviceMaterial: true,
-      crDeviceColor: true,
-      bottomTreatment: true,
-      imageUrl: true, // We still need thumbnail — but only once per batch
-      size: true,
-      quantity: true,
-      isOrdered: true,
-      orderStatus: true,
-      poNumber: true,
-      supplier: true,
-      etaDate: true,
-      notes: true,
-      seasonId: true,
-      sortOrder: true,
-      createdAt: true,
-      updatedAt: true,
-    },
+  const normalizedKey = JSON.stringify({
+    search: params.search?.trim() || "",
+    seasonId: params.seasonId || "",
   })
 
-  // 2. Fetch detailed size rows once and derive aggregates in O(N) memory
-  const batchIds = uniqueBatchesForPage.map((b) => b.batchId)
-  const allBatchRows = batchIds.length > 0
-    ? await prisma.purchaseTracking.findMany({
-        where: { batchId: { in: batchIds } },
-        select: { batchId: true, size: true, quantity: true },
-      })
-    : []
-
-  const batchSummaryMap = new Map<
-    string,
-    { sizesData: { size: string; quantity: number }[]; totalQuantity: number; totalSizes: number }
-  >()
-  for (const row of allBatchRows) {
-    const existing = batchSummaryMap.get(row.batchId)
-    if (existing) {
-      existing.sizesData.push({ size: row.size, quantity: row.quantity })
-      existing.totalQuantity += row.quantity
-      existing.totalSizes += 1
-    } else {
-      batchSummaryMap.set(row.batchId, {
-        sizesData: [{ size: row.size, quantity: row.quantity }],
-        totalQuantity: row.quantity,
-        totalSizes: 1,
-      })
-    }
-  }
-
-  // 3. Merge the data
-  const entries = uniqueBatchesForPage.map((batch) => {
-    const summary = batchSummaryMap.get(batch.batchId)
-    return {
-      ...batch,
-      imageUrl: batch.imageUrl
-        ? (batch.imageUrl.length > 500 ? batch.imageUrl : batch.imageUrl)
-        : null,
-      sizesData: summary?.sizesData ?? [],
-      totalQuantity: summary?.totalQuantity ?? 0,
-      totalSizes: summary?.totalSizes ?? 0,
-    }
-  })
-
-  return {
-    entries,
-    totalCount: entries.length,
-    totalPages: 1,
-    currentPage: 1,
-  }
+  return hydrateTrackingEntries(await getCachedTrackingEntriesRaw(normalizedKey))
 }
 
 // ============================
@@ -243,103 +315,12 @@ export async function getPublicTrackingEntries(params: {
   search?: string
   seasonId?: string
 }) {
-  const whereClause: import("@prisma/client").Prisma.PurchaseTrackingWhereInput = {}
-
-  if (params.seasonId) {
-    whereClause.seasonId = params.seasonId
-  }
-
-  if (params.search && params.search.trim() !== "") {
-    const searchTerm = params.search.trim()
-    whereClause.OR = [
-      { article: { contains: searchTerm, mode: "insensitive" } },
-      { modelName: { contains: searchTerm, mode: "insensitive" } },
-      { poNumber: { contains: searchTerm, mode: "insensitive" } },
-      { supplier: { contains: searchTerm, mode: "insensitive" } },
-    ]
-  }
-
-  const uniqueBatchesForPage = await prisma.purchaseTracking.findMany({
-    where: whereClause,
-    distinct: ["batchId"],
-    orderBy: [{ sortOrder: "asc" }, { createdAt: "desc" }],
-    take: 100, // Safety net
-    select: {
-      id: true,
-      batchId: true,
-      article: true,
-      modelName: true,
-      genderCategory: true,
-      midsoleMaterial: true,
-      outsoleMaterial: true,
-      midsoleColor: true,
-      outsoleColor: true,
-      wedgeMaterial: true,
-      wedgeColor: true,
-      crDeviceMaterial: true,
-      crDeviceColor: true,
-      bottomTreatment: true,
-      imageUrl: true,
-      size: true,
-      quantity: true,
-      isOrdered: true,
-      orderStatus: true,
-      poNumber: true,
-      supplier: true,
-      etaDate: true,
-      notes: true,
-      sortOrder: true,
-      createdAt: true,
-      updatedAt: true,
-    },
+  const normalizedKey = JSON.stringify({
+    search: params.search?.trim() || "",
+    seasonId: params.seasonId || "",
   })
 
-  const batchIds = uniqueBatchesForPage.map((b) => b.batchId)
-  const allBatchRows = batchIds.length > 0
-    ? await prisma.purchaseTracking.findMany({
-        where: { batchId: { in: batchIds } },
-        select: { batchId: true, size: true, quantity: true },
-      })
-    : []
-
-  const batchSummaryMap = new Map<
-    string,
-    { sizesData: { size: string; quantity: number }[]; totalQuantity: number; totalSizes: number }
-  >()
-  for (const row of allBatchRows) {
-    const existing = batchSummaryMap.get(row.batchId)
-    if (existing) {
-      existing.sizesData.push({ size: row.size, quantity: row.quantity })
-      existing.totalQuantity += row.quantity
-      existing.totalSizes += 1
-    } else {
-      batchSummaryMap.set(row.batchId, {
-        sizesData: [{ size: row.size, quantity: row.quantity }],
-        totalQuantity: row.quantity,
-        totalSizes: 1,
-      })
-    }
-  }
-
-  const entries = uniqueBatchesForPage.map((batch) => {
-    const summary = batchSummaryMap.get(batch.batchId)
-    return {
-      ...batch,
-      imageUrl: batch.imageUrl
-        ? (batch.imageUrl.length > 500 ? batch.imageUrl : batch.imageUrl)
-        : null,
-      sizesData: summary?.sizesData ?? [],
-      totalQuantity: summary?.totalQuantity ?? 0,
-      totalSizes: summary?.totalSizes ?? 0,
-    }
-  })
-
-  return {
-    entries,
-    totalCount: entries.length,
-    totalPages: 1,
-    currentPage: 1,
-  }
+  return hydrateTrackingEntries(await getCachedTrackingEntriesRaw(normalizedKey))
 }
 
 // ============================
@@ -450,7 +431,7 @@ export async function createTrackingEntry(data: {
       crDeviceMaterial: data.crDeviceMaterial?.trim() || null,
       crDeviceColor: data.crDeviceColor?.trim() || null,
       bottomTreatment: data.bottomTreatment || null,
-      imageUrl: data.imageUrl || null,
+      imageUrl: isTrackingImageProxyUrl(data.imageUrl) ? null : data.imageUrl?.trim() || null,
       size: size.trim(),
       quantity: quantity,
       isOrdered: data.isOrdered,
@@ -469,6 +450,7 @@ export async function createTrackingEntry(data: {
     ])
 
     await clearTrackingCache()
+    invalidateCacheTags(CACHE_TAGS.TRACKING)
     revalidatePath("/tracking")
     revalidatePath("/conform-history")
 
@@ -530,14 +512,32 @@ export async function updateTrackingEntry(
       }
     }
 
-    // Preserve existing sort order and creation date to prevent table jumping
+    // Preserve existing sort order, creation date, and stored Base64 image when unchanged
     const existingBatch = await prisma.purchaseTracking.findFirst({
       where: { batchId },
-      select: { sortOrder: true, createdAt: true },
+      select: { sortOrder: true, createdAt: true, imageUrl: true },
     })
     
     const preservedSortOrder = existingBatch?.sortOrder ?? 0
     const preservedCreatedAt = existingBatch?.createdAt ?? new Date()
+
+    let resolvedImageUrl: string | null = null
+    if (isTrackingImageProxyUrl(data.imageUrl)) {
+      if (existingBatch?.imageUrl) {
+        resolvedImageUrl = existingBatch.imageUrl
+      } else {
+        const fallbackImgRow = await prisma.purchaseTracking.findFirst({
+          where: {
+            batchId,
+            AND: [{ imageUrl: { not: null } }, { imageUrl: { not: "" } }],
+          },
+          select: { imageUrl: true },
+        })
+        resolvedImageUrl = fallbackImgRow?.imageUrl || null
+      }
+    } else if (data.imageUrl?.trim()) {
+      resolvedImageUrl = data.imageUrl.trim()
+    }
 
     const recordsToCreate = validSizes.map(([size, quantity]) => ({
       batchId,
@@ -553,7 +553,7 @@ export async function updateTrackingEntry(
       crDeviceMaterial: data.crDeviceMaterial?.trim() || null,
       crDeviceColor: data.crDeviceColor?.trim() || null,
       bottomTreatment: data.bottomTreatment || null,
-      imageUrl: data.imageUrl || null,
+      imageUrl: resolvedImageUrl,
       size: size.trim(),
       quantity: quantity,
       isOrdered: data.isOrdered,
@@ -578,6 +578,7 @@ export async function updateTrackingEntry(
     ])
 
     await clearTrackingCache()
+    invalidateCacheTags(CACHE_TAGS.TRACKING)
     revalidatePath("/tracking")
     revalidatePath("/conform-history")
     return { success: true, message: "Tracking data updated successfully" }
@@ -602,6 +603,7 @@ export async function deleteTrackingEntry(batchId: string) {
     })
 
     await clearTrackingCache()
+    invalidateCacheTags(CACHE_TAGS.TRACKING)
     revalidatePath("/tracking")
     revalidatePath("/conform-history")
     return { success: true, message: "Tracking data deleted successfully" }
@@ -627,6 +629,8 @@ export async function updateBatchOrder(orderedBatchIds: string[]) {
         })
       )
     )
+    await clearTrackingCache()
+    invalidateCacheTags(CACHE_TAGS.TRACKING)
     revalidatePath("/tracking")
     return { success: true }
   } catch (error) {
@@ -888,6 +892,7 @@ export async function processBulkTrackingAction(
 
     // Invalidate caches & paths
     await clearTrackingCache()
+    invalidateCacheTags(CACHE_TAGS.TRACKING)
     revalidatePath("/tracking")
     revalidatePath("/conform-history")
 

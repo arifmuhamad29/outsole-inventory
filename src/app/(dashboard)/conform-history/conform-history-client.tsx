@@ -1386,6 +1386,8 @@ export function ConformHistoryClient({
                                 <img
                                   src={item.imageUrl}
                                   alt={item.article}
+                                  loading="lazy"
+                                  decoding="async"
                                   className="w-full h-full object-cover transition-transform group-hover:scale-105"
                                 />
                               </div>
@@ -1568,6 +1570,8 @@ export function ConformHistoryClient({
                           <img
                             src={art.imageUrl}
                             alt={art.article}
+                            loading="lazy"
+                            decoding="async"
                             className="w-6 h-6 rounded object-cover border"
                           />
                         ) : (

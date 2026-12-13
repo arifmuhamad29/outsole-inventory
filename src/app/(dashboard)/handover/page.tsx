@@ -1,6 +1,6 @@
 export const dynamic = "force-dynamic";
 
-import prisma from "@/lib/prisma"
+import { getCachedHandovers } from "@/lib/handover-cache"
 import { HandoverClient } from "./components/handover-client"
 import { getLiveSessionUser } from "@/lib/auth-guard"
 import { hasAnyPermission } from "@/lib/permissions"
@@ -18,14 +18,7 @@ export default async function HandoverPage() {
   ) {
     redirect("/")
   }
-  const handovers = await prisma.handover.findMany({
-    include: {
-      items: true
-    },
-    orderBy: {
-      date: 'desc'
-    }
-  })
+  const handovers = await getCachedHandovers("date")
 
   // Separate handovers by type
   const toolingHandovers = handovers.filter(h => h.items.every(i => i.toolName !== "Outsole"))

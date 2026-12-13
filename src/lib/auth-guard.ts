@@ -1,6 +1,8 @@
 import { cache } from "react"
+import { unstable_cache } from "next/cache"
 import { auth } from "@/lib/auth"
 import prisma from "@/lib/prisma"
+import { CACHE_TAGS } from "@/lib/cache-tags"
 import { hasAnyPermission, hasPermission, type PermissionId } from "@/lib/permissions"
 
 export type LiveSessionUser = {
@@ -12,24 +14,53 @@ export type LiveSessionUser = {
   sessionVersion: number
 }
 
+export type CachedUserAuthRecord = LiveSessionUser & {
+  isDeleted: boolean
+}
+
+export const getCachedUserAuthRecord = unstable_cache(
+  async (userId: string): Promise<CachedUserAuthRecord | null> => {
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        name: true,
+        username: true,
+        role: true,
+        permissions: true,
+        isDeleted: true,
+        sessionVersion: true,
+      },
+    })
+
+    if (!user) {
+      return null
+    }
+
+    return {
+      id: user.id,
+      name: user.name,
+      username: user.username,
+      role: user.role,
+      permissions: user.permissions || [],
+      isDeleted: user.isDeleted,
+      sessionVersion: user.sessionVersion,
+    }
+  },
+  ["auth-live-user-v1"],
+  {
+    revalidate: 60,
+    tags: [CACHE_TAGS.USERS],
+  }
+)
+
 export const getLiveSessionUser = cache(async (): Promise<LiveSessionUser | null> => {
   const session = await auth()
   if (!session?.user?.id) {
     return null
   }
 
-  const user = await prisma.user.findUnique({
-    where: { id: session.user.id },
-    select: {
-      id: true,
-      name: true,
-      username: true,
-      role: true,
-      permissions: true,
-      isDeleted: true,
-      sessionVersion: true,
-    },
-  })
+  const user = await getCachedUserAuthRecord(session.user.id)
 
   if (!user || user.isDeleted) {
     return null
@@ -47,7 +78,7 @@ export const getLiveSessionUser = cache(async (): Promise<LiveSessionUser | null
     name: user.name,
     username: user.username,
     role: user.role,
-    permissions: user.permissions || [],
+    permissions: user.permissions,
     sessionVersion: user.sessionVersion,
   }
 })

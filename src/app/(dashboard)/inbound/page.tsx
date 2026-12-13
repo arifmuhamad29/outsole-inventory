@@ -1,6 +1,6 @@
 import { InboundForm } from "@/components/features/inbound-form"
 import { BulkInbound } from "@/components/features/bulk-inbound"
-import prisma from "@/lib/prisma"
+import { getCachedDistinctOutsoleModels } from "@/lib/inventory-cache"
 import { getLiveSessionUser } from "@/lib/auth-guard"
 import { hasPermission } from "@/lib/permissions"
 import { redirect } from "next/navigation"
@@ -10,12 +10,7 @@ export default async function InboundPage() {
   if (!liveUser || !hasPermission(liveUser.role, liveUser.permissions, "MANAGE_INBOUND")) {
     redirect("/")
   }
-  const dbModels = await prisma.outsole.findMany({
-    distinct: ['model'],
-    select: { model: true },
-    where: { model: { not: '' } }
-  });
-  const dynamicModels = dbModels.map(m => m.model);
+  const dynamicModels = await getCachedDistinctOutsoleModels()
 
   return (
     <div className="space-y-6">
