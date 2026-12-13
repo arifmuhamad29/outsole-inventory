@@ -1,21 +1,40 @@
 "use server"
 
 import prisma from "@/lib/prisma"
-import { revalidatePath } from "next/cache"
+import { revalidatePath, unstable_cache } from "next/cache"
 import { requirePermission } from "@/lib/auth-guard"
+import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags"
 import { createNotification } from "./notification"
 
+const getCachedBpmTfmStocksRaw = unstable_cache(
+  async () => {
+    const data = await prisma.bpmTfmStock.findMany({
+      orderBy: [
+        { modelName: "asc" },
+        { codeLast: "asc" },
+        { toolName: "asc" },
+        { type: "asc" },
+        { size: "asc" },
+      ],
+    })
+    return data.map((row) => ({
+      ...row,
+      updatedAt: row.updatedAt.toISOString(),
+    }))
+  },
+  ["bpm-tfm-stocks-v1"],
+  {
+    revalidate: 300,
+    tags: [CACHE_TAGS.BPM_TFM],
+  }
+)
+
 export async function getBpmTfmStocks() {
-  const data = await prisma.bpmTfmStock.findMany({
-    orderBy: [
-      { modelName: "asc" },
-      { codeLast: "asc" },
-      { toolName: "asc" },
-      { type: "asc" },
-      { size: "asc" },
-    ],
-  })
-  return data
+  const data = await getCachedBpmTfmStocksRaw()
+  return data.map((row) => ({
+    ...row,
+    updatedAt: new Date(row.updatedAt),
+  }))
 }
 
 export async function importBpmTfmFlatCSVAction(
@@ -84,6 +103,7 @@ export async function importBpmTfmFlatCSVAction(
       timeout: 60000,
     })
 
+    invalidateCacheTags(CACHE_TAGS.BPM_TFM, CACHE_TAGS.DASHBOARD)
     revalidatePath("/dashboard/bpm-tfm")
 
     await createNotification(
@@ -107,6 +127,7 @@ export async function deleteBpmTfmStockAction(id: string) {
     }
 
     await prisma.bpmTfmStock.delete({ where: { id } })
+    invalidateCacheTags(CACHE_TAGS.BPM_TFM, CACHE_TAGS.DASHBOARD)
     revalidatePath("/bpm-tfm")
     return { success: true }
   } catch (error) {
@@ -167,6 +188,7 @@ export async function addBpmTfmBatchAction(
       timeout: 30000,
     })
 
+    invalidateCacheTags(CACHE_TAGS.BPM_TFM, CACHE_TAGS.DASHBOARD)
     revalidatePath("/bpm-tfm")
 
     await createNotification(
@@ -193,6 +215,7 @@ export async function updateBpmTfmStockAction(id: string, devStock: number) {
       where: { id },
       data: { devStock },
     })
+    invalidateCacheTags(CACHE_TAGS.BPM_TFM, CACHE_TAGS.DASHBOARD)
     revalidatePath("/bpm-tfm")
     return { success: true }
   } catch (error) {

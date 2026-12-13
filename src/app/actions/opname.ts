@@ -3,6 +3,7 @@
 import prisma from "@/lib/prisma"
 import { Prisma } from "@prisma/client"
 import { requirePermission } from "@/lib/auth-guard"
+import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags"
 import { revalidatePath } from "next/cache"
 
 export async function createOpnameSessionAction(formData: FormData) {
@@ -128,6 +129,7 @@ export async function deleteStockOpnameSessionAction(id: string, password?: stri
       })
     })
 
+    invalidateCacheTags(CACHE_TAGS.DASHBOARD, CACHE_TAGS.INVENTORY)
     revalidatePath("/opname")
     revalidatePath("/") // update dashboard transaction counts
 

@@ -1,5 +1,4 @@
-import prisma from "@/lib/prisma"
-import { Prisma, type Transaction } from "@prisma/client"
+import { getInventoryPageData } from "@/lib/inventory-cache"
 import { DebouncedSearch } from "@/components/ui/DebouncedSearch"
 import { StatusFilter } from "@/components/ui/StatusFilter"
 import { RowsPerPageFilter } from "@/components/ui/RowsPerPageFilter"
@@ -9,7 +8,6 @@ import { InventoryTable } from "@/components/features/inventory-table"
 import { Package } from "lucide-react"
 import { PublicPortalWrapper } from "@/components/tooling/public-portal-wrapper"
 import { InventoryFilters, ActiveFilterChips } from "@/components/features/inventory-filters"
-import { buildInventoryWhereClause } from "@/lib/inventory-search"
 
 export default async function PublicInventoryPage(props: { 
   searchParams?: Promise<{ 
@@ -27,24 +25,26 @@ export default async function PublicInventoryPage(props: {
   }> 
 }) {
   const resolvedParams = props.searchParams ? await props.searchParams : {}
-  const rawSearch = resolvedParams.search
-  const search = typeof rawSearch === 'string' ? rawSearch : ""
+  const search = typeof resolvedParams.search === "string" ? resolvedParams.search : ""
+  const model = typeof resolvedParams.model === "string" ? resolvedParams.model : ""
+  const article = typeof resolvedParams.article === "string" ? resolvedParams.article : ""
+  const color = typeof resolvedParams.color === "string" ? resolvedParams.color : ""
+  const size = typeof resolvedParams.size === "string" ? resolvedParams.size : ""
+  const poNumber = typeof resolvedParams.poNumber === "string" ? resolvedParams.poNumber : ""
+  const soleType = typeof resolvedParams.soleType === "string" ? resolvedParams.soleType : ""
+  const bottomTreatment =
+    typeof resolvedParams.bottomTreatment === "string" ? resolvedParams.bottomTreatment : ""
 
-  const model = typeof resolvedParams.model === 'string' ? resolvedParams.model : ""
-  const article = typeof resolvedParams.article === 'string' ? resolvedParams.article : ""
-  const color = typeof resolvedParams.color === 'string' ? resolvedParams.color : ""
-  const size = typeof resolvedParams.size === 'string' ? resolvedParams.size : ""
-  const poNumber = typeof resolvedParams.poNumber === 'string' ? resolvedParams.poNumber : ""
-  const soleType = typeof resolvedParams.soleType === 'string' ? resolvedParams.soleType : ""
-  const bottomTreatment = typeof resolvedParams.bottomTreatment === 'string' ? resolvedParams.bottomTreatment : ""
-  
   const rawPage = resolvedParams.page
-  const currentPage = typeof rawPage === 'string' ? Math.max(1, parseInt(rawPage) || 1) : 1
-  
-  const rawStatus = resolvedParams.status
-  const statusFilter = typeof rawStatus === 'string' ? rawStatus : "all"
+  const currentPage = typeof rawPage === "string" ? Math.max(1, parseInt(rawPage) || 1) : 1
 
-  const whereClause = buildInventoryWhereClause({
+  const statusFilter =
+    typeof resolvedParams.status === "string" ? resolvedParams.status : "all"
+
+  const rawLimit = resolvedParams.limit
+  const limit = typeof rawLimit === "string" ? Math.max(1, parseInt(rawLimit) || 48) : 48
+
+  const { outsoles, totalCount, totalSku, realTotalStock } = await getInventoryPageData({
     search,
     model,
     article,
@@ -54,70 +54,9 @@ export default async function PublicInventoryPage(props: {
     soleType,
     bottomTreatment,
     status: statusFilter,
+    page: currentPage,
+    limit,
   })
-
-  const rawLimit = resolvedParams.limit
-  const limit = typeof rawLimit === 'string' ? Math.max(1, parseInt(rawLimit) || 48) : 48
-  const skip = (currentPage - 1) * limit
-
-  const hasActiveFilter = Boolean(
-    search ||
-      model ||
-      article ||
-      color ||
-      size ||
-      poNumber ||
-      soleType ||
-      bottomTreatment ||
-      (statusFilter && statusFilter !== "all")
-  )
-
-  // 1. Fetch paginated outsoles, counts, and overall stock aggregate concurrently
-  const [outsolesRaw, filteredCount, totalSku, stockAgg] = await Promise.all([
-    prisma.outsole.findMany({
-      where: whereClause,
-      orderBy: { updatedAt: "desc" },
-      skip,
-      take: limit,
-    }),
-    hasActiveFilter ? prisma.outsole.count({ where: whereClause }) : Promise.resolve<number | null>(null),
-    prisma.outsole.count({ where: { isActive: true } }),
-    prisma.outsole.aggregate({
-      _sum: { stock: true },
-      where: { isActive: true },
-    }),
-  ])
-  const totalCount = filteredCount ?? totalSku
-  const realTotalStock = stockAgg._sum.stock || 0
-
-  // 2. Fetch latest INBOUND and OUTBOUND transaction per visible outsole in 1 SQL query
-  const outsoleIds = outsolesRaw.map((o) => o.id)
-  const latestTransactions =
-    outsoleIds.length > 0
-      ? await prisma.$queryRaw<Transaction[]>`
-          SELECT DISTINCT ON ("outsoleId", "type")
-            "id", "outsoleId", "userId", "type", "qty", "notes", "createdAt"
-          FROM "Transaction"
-          WHERE "outsoleId" IN (${Prisma.join(outsoleIds)})
-            AND "type" IN ('INBOUND'::"TransactionType", 'OUTBOUND'::"TransactionType")
-          ORDER BY "outsoleId", "type", "createdAt" DESC
-        `
-      : []
-
-  const txByOutsoleId = new Map<string, Transaction[]>()
-  for (const tx of latestTransactions) {
-    const existing = txByOutsoleId.get(tx.outsoleId)
-    if (existing) {
-      existing.push(tx)
-    } else {
-      txByOutsoleId.set(tx.outsoleId, [tx])
-    }
-  }
-
-  const outsoles = outsolesRaw.map((o) => ({
-    ...o,
-    transactions: txByOutsoleId.get(o.id) ?? [],
-  }))
 
   const isFiltered = totalCount !== totalSku
 

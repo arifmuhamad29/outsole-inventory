@@ -2,9 +2,10 @@
 
 import { randomUUID } from "crypto"
 import { getLiveSessionUser } from "@/lib/auth-guard"
+import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags"
 import prisma from "@/lib/prisma"
 import type { LabTest, Prisma } from "@prisma/client"
-import { revalidatePath } from "next/cache"
+import { revalidatePath, unstable_cache } from "next/cache"
 
 export type LabStage = "MST" | "EXTREME" | "FSR" | "OTHER"
 
@@ -287,33 +288,8 @@ function serializeHistory(
   }
 }
 
-export async function getLabTestDataAction(): Promise<LabTestInitialData> {
-  try {
-    const authCtx = await getAuthenticatedActor()
-    if (!authCtx) {
-      return {
-        success: false,
-        message: "Sesi tidak valid. Silakan login kembali.",
-        items: [],
-        globalHistories: [],
-        modelSuggestions: [],
-        recipientSuggestions: [],
-        capabilities: null,
-      }
-    }
-
-    if (!authCtx.capabilities.canView) {
-      return {
-        success: false,
-        message: "Akses ditolak: Anda tidak memiliki izin untuk melihat Lab Test.",
-        items: [],
-        globalHistories: [],
-        modelSuggestions: [],
-        recipientSuggestions: [],
-        capabilities: authCtx.capabilities,
-      }
-    }
-
+const getCachedLabTestPayload = unstable_cache(
+  async () => {
     const rawItems = await prisma.labTest.findMany({
       include: {
         histories: {
@@ -370,11 +346,82 @@ export async function getLabTestDataAction(): Promise<LabTestInitialData> {
     }
 
     return {
-      success: true,
       items,
       globalHistories,
       modelSuggestions: Array.from(suggestionSet).sort(),
       recipientSuggestions: Array.from(recipientSet).sort(),
+    }
+  },
+  ["lab-test-payload-v1"],
+  {
+    revalidate: 300,
+    tags: [CACHE_TAGS.LAB_TEST],
+  }
+)
+
+const getCachedLabTestModelSuggestions = unstable_cache(
+  async () => {
+    const [shoeModels, outsoleModels] = await Promise.all([
+      prisma.shoeModel.findMany({
+        select: { name: true },
+        orderBy: { name: "asc" },
+      }),
+      prisma.outsole.findMany({
+        where: { isActive: true },
+        select: { model: true },
+        distinct: ["model"],
+      }),
+    ])
+
+    const suggestionSet = new Set<string>()
+    for (const s of shoeModels) {
+      if (s.name?.trim()) suggestionSet.add(s.name.trim().toUpperCase())
+    }
+    for (const o of outsoleModels) {
+      if (o.model?.trim()) suggestionSet.add(o.model.trim().toUpperCase())
+    }
+
+    return Array.from(suggestionSet).sort()
+  },
+  ["lab-test-model-suggestions-v1"],
+  {
+    revalidate: 300,
+    tags: [CACHE_TAGS.TOOLING, CACHE_TAGS.INVENTORY],
+  }
+)
+
+export async function getLabTestDataAction(): Promise<LabTestInitialData> {
+  try {
+    const authCtx = await getAuthenticatedActor()
+    if (!authCtx) {
+      return {
+        success: false,
+        message: "Sesi tidak valid. Silakan login kembali.",
+        items: [],
+        globalHistories: [],
+        modelSuggestions: [],
+        recipientSuggestions: [],
+        capabilities: null,
+      }
+    }
+
+    if (!authCtx.capabilities.canView) {
+      return {
+        success: false,
+        message: "Akses ditolak: Anda tidak memiliki izin untuk melihat Lab Test.",
+        items: [],
+        globalHistories: [],
+        modelSuggestions: [],
+        recipientSuggestions: [],
+        capabilities: authCtx.capabilities,
+      }
+    }
+
+    const payload = await getCachedLabTestPayload()
+
+    return {
+      success: true,
+      ...payload,
       capabilities: authCtx.capabilities,
     }
   } catch (error) {
@@ -398,27 +445,7 @@ export async function getLabTestModelSuggestionsAction(): Promise<string[]> {
       return []
     }
 
-    const [shoeModels, outsoleModels] = await Promise.all([
-      prisma.shoeModel.findMany({
-        select: { name: true },
-        orderBy: { name: "asc" },
-      }),
-      prisma.outsole.findMany({
-        where: { isActive: true },
-        select: { model: true },
-        distinct: ["model"],
-      }),
-    ])
-
-    const suggestionSet = new Set<string>()
-    for (const s of shoeModels) {
-      if (s.name?.trim()) suggestionSet.add(s.name.trim().toUpperCase())
-    }
-    for (const o of outsoleModels) {
-      if (o.model?.trim()) suggestionSet.add(o.model.trim().toUpperCase())
-    }
-
-    return Array.from(suggestionSet).sort()
+    return await getCachedLabTestModelSuggestions()
   } catch (error) {
     console.error("Get Lab Test Model Suggestions Error:", error)
     return []
@@ -654,6 +681,7 @@ export async function createLabTestAction(input: {
       await prisma.$transaction(operations)
     }
 
+    invalidateCacheTags(CACHE_TAGS.LAB_TEST)
     revalidatePath("/lab-test")
 
     let successMessage: string
@@ -757,6 +785,7 @@ export async function handoverToLabAction(input: {
 
     await prisma.$transaction(operations)
 
+    invalidateCacheTags(CACHE_TAGS.LAB_TEST)
     revalidatePath("/lab-test")
     return {
       success: true,
@@ -959,6 +988,7 @@ export async function updateLabTestResultAction(input: {
       },
     })
 
+    invalidateCacheTags(CACHE_TAGS.LAB_TEST)
     revalidatePath("/lab-test")
     return {
       success: true,
@@ -1137,6 +1167,7 @@ export async function updateLabTestMetadataAction(input: {
       },
     })
 
+    invalidateCacheTags(CACHE_TAGS.LAB_TEST)
     revalidatePath("/lab-test")
     return { success: true, message: "Informasi item berhasil diperbarui dan dicatat di audit log." }
   } catch (error) {
@@ -1165,6 +1196,7 @@ export async function deleteLabTestAction(labTestId: string) {
       where: { id: labTestId },
     })
 
+    invalidateCacheTags(CACHE_TAGS.LAB_TEST)
     revalidatePath("/lab-test")
     return { success: true, message: "Data Lab Test berhasil dihapus permanen." }
   } catch (error) {

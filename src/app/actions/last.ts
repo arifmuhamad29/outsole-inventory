@@ -2,13 +2,35 @@
 
 import prisma from "@/lib/prisma";
 import { requirePermission } from "@/lib/auth-guard";
-import { revalidatePath } from "next/cache";
+import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags";
+import { revalidatePath, unstable_cache } from "next/cache";
 import { createNotification } from "./notification";
 
+const getCachedShoeLastsRaw = unstable_cache(
+  async () => {
+    const rows = await prisma.shoeLast.findMany({
+      orderBy: { code: "asc" },
+    });
+    return rows.map((r) => ({
+      ...r,
+      createdAt: r.createdAt.toISOString(),
+      updatedAt: r.updatedAt.toISOString(),
+    }));
+  },
+  ["shoe-lasts-v1"],
+  {
+    revalidate: 300,
+    tags: [CACHE_TAGS.SHOE_LAST],
+  }
+);
+
 export async function getShoeLasts() {
-  return await prisma.shoeLast.findMany({
-    orderBy: { code: "asc" },
-  });
+  const rows = await getCachedShoeLastsRaw();
+  return rows.map((r) => ({
+    ...r,
+    createdAt: new Date(r.createdAt),
+    updatedAt: new Date(r.updatedAt),
+  }));
 }
 
 export async function saveShoeLast(data: {
@@ -44,6 +66,7 @@ export async function saveShoeLast(data: {
       },
     });
   }
+  invalidateCacheTags(CACHE_TAGS.SHOE_LAST);
   revalidatePath("/lasts");
 
   await createNotification(
@@ -59,6 +82,7 @@ export async function deleteShoeLast(id: string) {
 
   const last = await prisma.shoeLast.findUnique({ where: { id } });
   await prisma.shoeLast.delete({ where: { id } });
+  invalidateCacheTags(CACHE_TAGS.SHOE_LAST);
   revalidatePath("/lasts");
 
   await createNotification(

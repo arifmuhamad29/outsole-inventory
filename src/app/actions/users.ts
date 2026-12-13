@@ -3,8 +3,9 @@
 import prisma from "@/lib/prisma"
 import { auth } from "@/lib/auth"
 import { getLiveSessionUser } from "@/lib/auth-guard"
+import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags"
 import bcrypt from "bcryptjs"
-import { revalidatePath } from "next/cache"
+import { revalidatePath, unstable_cache } from "next/cache"
 import { z } from "zod"
 
 const userSchema = z.object({
@@ -15,13 +16,8 @@ const userSchema = z.object({
   permissions: z.array(z.string()),
 })
 
-export async function getUsersAction() {
-  try {
-    const user = await getLiveSessionUser()
-    if (!user || user.role !== "SUPER_ADMIN") {
-      throw new Error("Unauthorized Access")
-    }
-
+const getCachedUsersRaw = unstable_cache(
+  async () => {
     const users = await prisma.user.findMany({
       where: { isDeleted: false },
       select: {
@@ -33,9 +29,32 @@ export async function getUsersAction() {
         permissions: true,
         createdAt: true,
       },
-      orderBy: { createdAt: "desc" }
+      orderBy: { createdAt: "desc" },
     })
-    return users
+    return users.map((u) => ({
+      ...u,
+      createdAt: u.createdAt.toISOString(),
+    }))
+  },
+  ["users-list-v1"],
+  {
+    revalidate: 300,
+    tags: [CACHE_TAGS.USERS],
+  }
+)
+
+export async function getUsersAction() {
+  try {
+    const user = await getLiveSessionUser()
+    if (!user || user.role !== "SUPER_ADMIN") {
+      throw new Error("Unauthorized Access")
+    }
+
+    const users = await getCachedUsersRaw()
+    return users.map((u) => ({
+      ...u,
+      createdAt: new Date(u.createdAt),
+    }))
   } catch (error) {
     console.error("Error fetching users:", error)
     return []
@@ -74,6 +93,7 @@ export async function createUserAction(data: z.infer<typeof userSchema>) {
       }
     })
 
+    invalidateCacheTags(CACHE_TAGS.USERS)
     revalidatePath("/account-control")
     return { success: true, message: "User berhasil dibuat" }
   } catch (error) {
@@ -103,6 +123,7 @@ export async function deleteUserAction(id: string) {
         }
       })
     }
+    invalidateCacheTags(CACHE_TAGS.USERS)
     revalidatePath("/account-control")
     return { success: true, message: "User berhasil dihapus" }
   } catch (error) {
@@ -130,6 +151,7 @@ export async function updateUserRoleAction(id: string, role: "SUPER_ADMIN" | "AD
       },
     })
     
+    invalidateCacheTags(CACHE_TAGS.USERS)
     revalidatePath("/account-control")
     return { success: true, message: "Role berhasil diubah" }
   } catch (error) {
@@ -157,6 +179,7 @@ export async function updateUserPermissionsAction(id: string, permissions: strin
       },
     })
     
+    invalidateCacheTags(CACHE_TAGS.USERS)
     revalidatePath("/account-control")
     return { success: true, message: "Permissions berhasil diubah" }
   } catch (error) {
@@ -197,6 +220,7 @@ export async function updateUserCredentialsAction(id: string, username?: string,
       data: dataToUpdate
     })
     
+    invalidateCacheTags(CACHE_TAGS.USERS)
     revalidatePath("/account-control")
     return { success: true, message: "Kredensial berhasil diperbarui" }
   } catch (error) {
@@ -219,6 +243,7 @@ export async function forceRelogAllUsers() {
       }
     })
 
+    invalidateCacheTags(CACHE_TAGS.USERS)
     return { success: true, message: "Semua sesi pengguna telah direfresh. Mereka harus login ulang." }
   } catch (error: unknown) {
     console.error("Error force relogging users:", error)

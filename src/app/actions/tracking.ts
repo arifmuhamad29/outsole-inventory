@@ -2,9 +2,10 @@
 
 import { auth } from "@/lib/auth"
 import { getLiveSessionUser } from "@/lib/auth-guard"
+import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags"
 import prisma from "@/lib/prisma"
 import { createNotification } from "./notification"
-import { revalidatePath } from "next/cache"
+import { revalidatePath, unstable_cache } from "next/cache"
 import { randomUUID } from "crypto"
 import { clearTrackingCache } from "./conform"
 import {
@@ -17,43 +18,64 @@ import {
 // ============================
 // SEASONS
 // ============================
-export async function getSeasons() {
-  let seasons = await prisma.season.findMany({
-    orderBy: { createdAt: "asc" }
-  })
-  
-  if (seasons.length === 0) {
-    try {
-      const ss27 = await prisma.season.create({ data: { name: "SS27" } })
-      seasons = [ss27]
-    } catch (_) {
-      // If it failed, it might have been created concurrently
-      seasons = await prisma.season.findMany({
-        orderBy: { createdAt: "asc" }
-      })
+const getCachedSeasonsRaw = unstable_cache(
+  async () => {
+    let seasons = await prisma.season.findMany({
+      orderBy: { createdAt: "asc" },
+    })
+
+    if (seasons.length === 0) {
+      try {
+        const ss27 = await prisma.season.create({ data: { name: "SS27" } })
+        seasons = [ss27]
+      } catch (_) {
+        seasons = await prisma.season.findMany({
+          orderBy: { createdAt: "asc" },
+        })
+      }
     }
+
+    return seasons.map((s) => ({
+      ...s,
+      createdAt: s.createdAt.toISOString(),
+    }))
+  },
+  ["tracking-seasons-v1"],
+  {
+    revalidate: 300,
+    tags: [CACHE_TAGS.TRACKING],
   }
-  
-  return seasons
+)
+
+export async function getSeasons() {
+  const seasons = await getCachedSeasonsRaw()
+  return seasons.map((s) => ({
+    ...s,
+    createdAt: new Date(s.createdAt),
+  }))
 }
 
 export async function createSeason(name: string) {
   const session = await auth()
   if (!session?.user?.id) throw new Error("Unauthorized")
-  
-  return await prisma.season.create({
-    data: { name }
+
+  const created = await prisma.season.create({
+    data: { name },
   })
+  invalidateCacheTags(CACHE_TAGS.TRACKING)
+  return created
 }
 
 export async function updateSeason(id: string, newName: string) {
   const session = await auth()
   if (!session?.user?.id) throw new Error("Unauthorized")
-  
-  return await prisma.season.update({
+
+  const updated = await prisma.season.update({
     where: { id },
-    data: { name: newName }
+    data: { name: newName },
   })
+  invalidateCacheTags(CACHE_TAGS.TRACKING)
+  return updated
 }
 
 export async function deleteSeason(id: string) {
@@ -62,16 +84,18 @@ export async function deleteSeason(id: string) {
 
   // SAFETY CHECK: Check if any tracking entries are still using this season
   const linkedEntriesCount = await prisma.purchaseTracking.count({
-    where: { seasonId: id }
+    where: { seasonId: id },
   })
 
   if (linkedEntriesCount > 0) {
     throw new Error("Tidak dapat menghapus season yang masih memiliki data Purchase Order aktif. Pindahkan data PO terlebih dahulu.")
   }
 
-  return await prisma.season.delete({
-    where: { id }
+  const deleted = await prisma.season.delete({
+    where: { id },
   })
+  invalidateCacheTags(CACHE_TAGS.TRACKING)
+  return deleted
 }
 
 let nullSeasonMigrationChecked = false
@@ -99,6 +123,7 @@ export async function getTrackingEntries(params: {
       let defaultSeason = await prisma.season.findUnique({ where: { name: "SS27" } })
       if (!defaultSeason) {
         defaultSeason = await prisma.season.create({ data: { name: "SS27" } })
+        invalidateCacheTags(CACHE_TAGS.TRACKING)
       }
       await prisma.purchaseTracking.updateMany({
         where: { seasonId: null },
@@ -320,18 +345,28 @@ export async function getPublicTrackingEntries(params: {
 // ============================
 // FETCH: Get all model names from ShoeModel
 // ============================
+const getCachedModelNamesFromTooling = unstable_cache(
+  async () => {
+    const models = await prisma.shoeModel.findMany({
+      select: { name: true },
+      orderBy: { name: "asc" },
+    })
+    return models.map((m) => m.name)
+  },
+  ["tracking-model-names-v1"],
+  {
+    revalidate: 300,
+    tags: [CACHE_TAGS.TOOLING],
+  }
+)
+
 export async function getModelNamesFromTooling() {
   const user = await getLiveSessionUser()
   if (!user) {
     throw new Error("Unauthorized")
   }
 
-  const models = await prisma.shoeModel.findMany({
-    select: { name: true },
-    orderBy: { name: "asc" },
-  })
-
-  return models.map((m) => m.name)
+  return await getCachedModelNamesFromTooling()
 }
 
 // ============================
@@ -678,6 +713,7 @@ export async function processBulkTrackingAction(
     if (!defaultSeason) {
       defaultSeason = await prisma.season.create({ data: { name: "SS27" } })
       seasonMap.set("ss27", defaultSeason.id)
+      invalidateCacheTags(CACHE_TAGS.TRACKING)
     }
 
     // Helper to resolve or auto-create season
@@ -694,6 +730,7 @@ export async function processBulkTrackingAction(
         data: { name: trimmed }
       })
       seasonMap.set(lower, created.id)
+      invalidateCacheTags(CACHE_TAGS.TRACKING)
       return created.id
     }
 

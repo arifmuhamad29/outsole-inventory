@@ -3,6 +3,7 @@
 import prisma from "@/lib/prisma"
 import crypto from "crypto"
 import { revalidatePath } from "next/cache"
+import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags"
 import { requirePermission } from "@/lib/auth-guard"
 import { createNotification } from "./notification"
 
@@ -235,6 +236,7 @@ export async function submitHandoverAction(data: HandoverPayload): Promise<{ suc
         }
       }
     }, { timeout: 60000, maxWait: 10000 })
+    invalidateCacheTags(CACHE_TAGS.DASHBOARD, CACHE_TAGS.BPM_TFM, CACHE_TAGS.SHOE_LAST)
     revalidatePath("/(dashboard)/handover")
     revalidatePath("/(dashboard)/bpm-tfm")
 
@@ -376,6 +378,7 @@ export async function deleteHandoverAction(id: string): Promise<{ success: boole
         where: { id }
       })
     }, { timeout: 60000, maxWait: 10000 })
+    invalidateCacheTags(CACHE_TAGS.DASHBOARD, CACHE_TAGS.INVENTORY, CACHE_TAGS.BPM_TFM, CACHE_TAGS.SHOE_LAST)
     revalidatePath("/(dashboard)/handover")
     revalidatePath("/(dashboard)/bpm-tfm")
 
@@ -484,6 +487,7 @@ export async function submitOutsoleHandoverAction(data: OutsoleHandoverScannerPa
         })
       }
     }, { timeout: 60000, maxWait: 10000 });
+    invalidateCacheTags(CACHE_TAGS.DASHBOARD, CACHE_TAGS.INVENTORY)
     revalidatePath("/handover");
     revalidatePath("/inventory");
 

@@ -1,6 +1,7 @@
 "use server"
 
 import { getLiveSessionUser, requirePermission } from "@/lib/auth-guard"
+import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags"
 import { inboundSchema, adjustmentSchema, bulkInboundSchema } from "@/schemas/inventory"
 import { InventoryService } from "@/services/inventory.service"
 import { revalidatePath } from "next/cache"
@@ -260,6 +261,7 @@ export async function processBulkInboundAction(rows: unknown[]) {
       timeout: 120000, // 2 minute timeout for large imports
     })
 
+    invalidateCacheTags(CACHE_TAGS.INVENTORY, CACHE_TAGS.DASHBOARD)
     revalidatePath("/")
     revalidatePath("/inbound")
     revalidatePath("/inventory")

@@ -3,6 +3,7 @@
 import { requirePermission } from "@/lib/auth-guard"
 import prisma from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
+import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags"
 
 export async function updateToolingPhaseStatus(phaseId: string, newStatus: string) {
   try {
@@ -31,6 +32,7 @@ export async function updateToolingPhaseStatus(phaseId: string, newStatus: strin
       data: dataToUpdate,
     })
 
+    invalidateCacheTags(CACHE_TAGS.TOOLING, CACHE_TAGS.DASHBOARD)
     revalidatePath("/tooling")
     return { success: true, message: "Status updated successfully" }
   } catch (error) {
@@ -232,6 +234,7 @@ export async function updateModelToolingAction(modelId: string, payload: {
       timeout: 30000 // Allow up to 30s for the transaction
     })
 
+    invalidateCacheTags(CACHE_TAGS.TOOLING, CACHE_TAGS.DASHBOARD)
     revalidatePath("/tooling")
     revalidatePath("/public/inventory")
     return { success: true, message: "Perubahan berhasil disimpan!" }
@@ -317,6 +320,7 @@ export async function createShoeModelAction(name: string) {
       timeout: 30000
     })
 
+    invalidateCacheTags(CACHE_TAGS.TOOLING, CACHE_TAGS.DASHBOARD)
     revalidatePath("/tooling")
     return { success: true, message: "Model sepatu berhasil dibuat" }
   } catch (error) {
@@ -336,6 +340,7 @@ export async function deleteShoeModelAction(id: string) {
       where: { id }
     })
 
+    invalidateCacheTags(CACHE_TAGS.TOOLING, CACHE_TAGS.DASHBOARD)
     revalidatePath("/tooling")
     return { success: true, message: "Model sepatu berhasil dihapus" }
   } catch (error) {
@@ -441,6 +446,7 @@ export async function importSingleModelAction(modelName: string, rows: Record<st
       })
     }
 
+    invalidateCacheTags(CACHE_TAGS.TOOLING, CACHE_TAGS.DASHBOARD)
     revalidatePath("/tooling")
     revalidatePath("/public/inventory")
     return { success: true, message: `Model ${modelName} berhasil diimpor` }

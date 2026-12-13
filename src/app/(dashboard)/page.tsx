@@ -1,6 +1,8 @@
 export const dynamic = "force-dynamic";
 
 import prisma from "@/lib/prisma"
+import { unstable_cache } from "next/cache"
+import { CACHE_TAGS } from "@/lib/cache-tags"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Package, AlertCircle, ArrowDownUp, Hash } from "lucide-react"
 import {
@@ -15,6 +17,109 @@ import { HandoverLineChart, InventoryDistributionPieChart } from "@/components/d
 import { DashboardFilter } from "@/components/dashboard/dashboard-filter"
 
 type SearchParams = Promise<{ [key: string]: string | string[] | undefined }>
+
+const getCachedDashboardPayload = unstable_cache(
+  async (
+    todayStartIso: string,
+    todayEndIso: string,
+    chartStartIso: string,
+    chartEndIso: string
+  ) => {
+    const startOfToday = new Date(todayStartIso)
+    const endOfToday = new Date(todayEndIso)
+    const chartStart = new Date(chartStartIso)
+    const chartEnd = new Date(chartEndIso)
+
+    const [countsRows, recentTransactionsRaw, recentHandoversRaw, last7DaysHandovers] =
+      await Promise.all([
+        prisma.$queryRaw<
+          Array<{
+            outsoleCount: number
+            toolingCount: number
+            bpmCount: number
+            outsoleLowStock: number
+            bpmLowStock: number
+            todayHandovers: number
+            recentInbound: number
+          }>
+        >`
+          SELECT
+            (SELECT COUNT(*)::int FROM "Outsole" WHERE "isActive" = true) AS "outsoleCount",
+            (SELECT COUNT(*)::int FROM "ToolingItem") AS "toolingCount",
+            (SELECT COUNT(*)::int FROM "BpmTfmStock") AS "bpmCount",
+            (SELECT COUNT(*)::int FROM "Outsole" WHERE "isActive" = true AND "stock" < 2) AS "outsoleLowStock",
+            (SELECT COUNT(*)::int FROM "BpmTfmStock" WHERE "devStock" < 2) AS "bpmLowStock",
+            (SELECT COUNT(*)::int FROM "Handover" WHERE "date" >= ${startOfToday} AND "date" <= ${endOfToday}) AS "todayHandovers",
+            (SELECT COUNT(*)::int FROM "Transaction" WHERE "type" = 'INBOUND'::"TransactionType") AS "recentInbound"
+        `,
+        prisma.transaction.findMany({
+          take: 20,
+          orderBy: { createdAt: "desc" },
+          include: {
+            user: { select: { name: true } },
+            outsole: {
+              select: { qrCode: true, model: true, article: true, color: true, size: true },
+            },
+          },
+        }),
+        prisma.handover.findMany({
+          take: 20,
+          orderBy: { date: "desc" },
+          include: {
+            items: {
+              take: 1,
+              select: { toolName: true, qty: true, satuan: true, remark: true, size: true },
+            },
+          },
+        }),
+        prisma.handover.findMany({
+          where: {
+            date: {
+              gte: chartStart,
+              lte: chartEnd,
+            },
+          },
+          include: {
+            items: { select: { toolName: true, qty: true, size: true, type: true } },
+          },
+        }),
+      ])
+
+    return {
+      counts: countsRows[0] ?? {
+        outsoleCount: 0,
+        toolingCount: 0,
+        bpmCount: 0,
+        outsoleLowStock: 0,
+        bpmLowStock: 0,
+        todayHandovers: 0,
+        recentInbound: 0,
+      },
+      recentTransactionsRaw: recentTransactionsRaw.map((t) => ({
+        ...t,
+        createdAt: t.createdAt.toISOString(),
+      })),
+      recentHandoversRaw: recentHandoversRaw.map((h) => ({
+        ...h,
+        date: h.date.toISOString(),
+      })),
+      last7DaysHandovers: last7DaysHandovers.map((h) => ({
+        ...h,
+        date: h.date.toISOString(),
+      })),
+    }
+  },
+  ["dashboard-data-v1"],
+  {
+    revalidate: 120,
+    tags: [
+      CACHE_TAGS.DASHBOARD,
+      CACHE_TAGS.INVENTORY,
+      CACHE_TAGS.TOOLING,
+      CACHE_TAGS.BPM_TFM,
+    ],
+  }
+)
 
 export default async function DashboardPage(props: { searchParams: SearchParams }) {
   const searchParams = await props.searchParams
@@ -38,71 +143,27 @@ export default async function DashboardPage(props: { searchParams: SearchParams 
   const endOfToday = new Date()
   endOfToday.setHours(23, 59, 59, 999)
 
-  // Run 1 combined SQL count query + 3 list queries concurrently (reduces 10 sequential round-trips to 1 parallel batch)
-  const [countsRows, recentTransactionsRaw, recentHandoversRaw, last7DaysHandovers] =
-    await Promise.all([
-      prisma.$queryRaw<
-        Array<{
-          outsoleCount: number
-          toolingCount: number
-          bpmCount: number
-          outsoleLowStock: number
-          bpmLowStock: number
-          todayHandovers: number
-          recentInbound: number
-        }>
-      >`
-        SELECT
-          (SELECT COUNT(*)::int FROM "Outsole" WHERE "isActive" = true) AS "outsoleCount",
-          (SELECT COUNT(*)::int FROM "ToolingItem") AS "toolingCount",
-          (SELECT COUNT(*)::int FROM "BpmTfmStock") AS "bpmCount",
-          (SELECT COUNT(*)::int FROM "Outsole" WHERE "isActive" = true AND "stock" < 2) AS "outsoleLowStock",
-          (SELECT COUNT(*)::int FROM "BpmTfmStock" WHERE "devStock" < 2) AS "bpmLowStock",
-          (SELECT COUNT(*)::int FROM "Handover" WHERE "date" >= ${startOfToday} AND "date" <= ${endOfToday}) AS "todayHandovers",
-          (SELECT COUNT(*)::int FROM "Transaction" WHERE "type" = 'INBOUND'::"TransactionType") AS "recentInbound"
-      `,
-      prisma.transaction.findMany({
-        take: 20,
-        orderBy: { createdAt: "desc" },
-        include: {
-          user: { select: { name: true } },
-          outsole: {
-            select: { qrCode: true, model: true, article: true, color: true, size: true },
-          },
-        },
-      }),
-      prisma.handover.findMany({
-        take: 20,
-        orderBy: { date: "desc" },
-        include: {
-          items: {
-            take: 1,
-            select: { toolName: true, qty: true, satuan: true, remark: true, size: true },
-          },
-        },
-      }),
-      prisma.handover.findMany({
-        where: {
-          date: {
-            gte: chartStart,
-            lte: chartEnd,
-          },
-        },
-        include: {
-          items: { select: { toolName: true, qty: true, size: true, type: true } },
-        },
-      }),
-    ])
+  // Cached dashboard payload (revalidated on inventory, handover, opname, tooling, bpm-tfm mutations)
+  const cachedDashboard = await getCachedDashboardPayload(
+    startOfToday.toISOString(),
+    endOfToday.toISOString(),
+    chartStart.toISOString(),
+    chartEnd.toISOString()
+  )
 
-  const counts = countsRows[0] ?? {
-    outsoleCount: 0,
-    toolingCount: 0,
-    bpmCount: 0,
-    outsoleLowStock: 0,
-    bpmLowStock: 0,
-    todayHandovers: 0,
-    recentInbound: 0,
-  }
+  const recentTransactionsRaw = cachedDashboard.recentTransactionsRaw.map((t) => ({
+    ...t,
+    createdAt: new Date(t.createdAt),
+  }))
+  const recentHandoversRaw = cachedDashboard.recentHandoversRaw.map((h) => ({
+    ...h,
+    date: new Date(h.date),
+  }))
+  const last7DaysHandovers = cachedDashboard.last7DaysHandovers.map((h) => ({
+    ...h,
+    date: new Date(h.date),
+  }))
+
   const {
     outsoleCount,
     toolingCount,
@@ -111,7 +172,7 @@ export default async function DashboardPage(props: { searchParams: SearchParams 
     bpmLowStock,
     todayHandovers,
     recentInbound,
-  } = counts
+  } = cachedDashboard.counts
 
   const totalSkus = outsoleCount + toolingCount + bpmCount
   const lowStockCount = outsoleLowStock + bpmLowStock

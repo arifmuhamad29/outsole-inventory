@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma"
+import { CACHE_TAGS, invalidateCacheTags } from "@/lib/cache-tags"
 import { Prisma } from "@prisma/client"
 import { InboundData, OutboundData, AdjustmentData } from "@/schemas/inventory"
 import { TransactionType, AuditAction } from "@prisma/client"
@@ -10,7 +11,7 @@ function generateShortId() {
 
 export const InventoryService = {
   async processInbound(data: InboundData, userId: string) {
-    return await prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
       // Find existing
       let outsole = await tx.outsole.findFirst({
         where: {
@@ -83,10 +84,12 @@ export const InventoryService = {
 
       return outsole
     })
+    invalidateCacheTags(CACHE_TAGS.INVENTORY, CACHE_TAGS.DASHBOARD)
+    return result
   },
 
   async processOutbound(data: OutboundData, userId: string) {
-    return await prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
       const outsole = await tx.outsole.findUnique({
         where: { qrCode: data.qrCode }
       })
@@ -131,10 +134,12 @@ export const InventoryService = {
 
       return updatedOutsole
     })
+    invalidateCacheTags(CACHE_TAGS.INVENTORY, CACHE_TAGS.DASHBOARD)
+    return result
   },
 
   async processAdjustment(data: AdjustmentData, userId: string) {
-    return await prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
       const outsole = await tx.outsole.findUnique({
         where: { id: data.outsoleId }
       })
@@ -178,10 +183,12 @@ export const InventoryService = {
 
       return updatedOutsole
     })
+    invalidateCacheTags(CACHE_TAGS.INVENTORY, CACHE_TAGS.DASHBOARD)
+    return result
   },
 
   async archiveOutsole(id: string, userId: string) {
-    return await prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
       const outsole = await tx.outsole.findUnique({ where: { id } })
       if (!outsole) throw new Error("Outsole not found")
       
@@ -203,6 +210,8 @@ export const InventoryService = {
 
       return updated
     })
+    invalidateCacheTags(CACHE_TAGS.INVENTORY, CACHE_TAGS.DASHBOARD)
+    return result
   },
 
   async hardDeleteOutsole(id: string, userId: string, password?: string) {
@@ -215,7 +224,7 @@ export const InventoryService = {
     const isValid = await bcrypt.compare(password, user.passwordHash)
     if (!isValid) throw new Error("Invalid password")
 
-    return await prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
       const outsole = await tx.outsole.findUnique({
         where: { id },
       })
@@ -249,5 +258,7 @@ export const InventoryService = {
       maxWait: 10000,
       timeout: 30000
     })
+    invalidateCacheTags(CACHE_TAGS.INVENTORY, CACHE_TAGS.DASHBOARD)
+    return result
   }
 }
