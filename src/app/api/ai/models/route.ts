@@ -1,18 +1,18 @@
 import { NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { getLiveSessionUser } from "@/lib/auth-guard"
 import { fetchAvailableGeminiModels } from "@/services/ai.service"
 
 export async function POST(req: Request) {
   try {
-    const session = await auth()
-    if (!session?.user?.id) {
+    const liveUser = await getLiveSessionUser()
+    if (!liveUser) {
       return NextResponse.json(
         { success: false, message: "Unauthorized. Silakan login terlebih dahulu." },
         { status: 401 }
       )
     }
 
-    if (session.user.role !== "SUPER_ADMIN") {
+    if (liveUser.role !== "SUPER_ADMIN") {
       return NextResponse.json(
         {
           success: false,

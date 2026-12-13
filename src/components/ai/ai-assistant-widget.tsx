@@ -1,7 +1,8 @@
 "use client"
 
-import { useState, useRef, useEffect, useCallback } from "react"
+import { useState, useRef, useEffect, useCallback, useMemo } from "react"
 import { useSession } from "next-auth/react"
+import { hasAnyPermission } from "@/lib/permissions"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
@@ -34,6 +35,10 @@ interface Message {
   role: "user" | "assistant"
   content: string
   toolsUsed?: string[]
+  modelUsed?: string
+  fallbackFrom?: string
+  isError?: boolean
+  retryPrompt?: string
   timestamp: string
 }
 
@@ -60,7 +65,7 @@ export function AiAssistantWidget({ isSuperAdmin: propIsSuperAdmin }: { isSuperA
   const [isAiConfigured, setIsAiConfigured] = useState(false)
   const [isLoadingStatus, setIsLoadingStatus] = useState(true)
   const [maskedKey, setMaskedKey] = useState<string | null>(null)
-  const [savedModel, setSavedModel] = useState<string>("gemini-2.0-flash")
+  const [savedModel, setSavedModel] = useState<string>("gemini-2.5-flash")
 
   // Settings Drawer (Super Admin only)
   const [showSettings, setShowSettings] = useState(false)
@@ -69,7 +74,7 @@ export function AiAssistantWidget({ isSuperAdmin: propIsSuperAdmin }: { isSuperA
 
   // Model pulling state
   const [modelsList, setModelsList] = useState<GeminiModelItem[]>([])
-  const [selectedModel, setSelectedModel] = useState<string>("gemini-2.0-flash")
+  const [selectedModel, setSelectedModel] = useState<string>("gemini-2.5-flash")
   const [isPullingModels, setIsPullingModels] = useState(false)
   const [pullStatus, setPullStatus] = useState<{
     type: "success" | "error"
@@ -128,13 +133,33 @@ export function AiAssistantWidget({ isSuperAdmin: propIsSuperAdmin }: { isSuperA
     }
   }, [isOpen, messages, isLoading])
 
-  // Suggested prompt pills
-  const samplePrompts = [
-    "Berapa stok outsole model 603 warna white 5t?",
-    "Tampilkan outsole yang low stock hari ini",
-    "Berapa total SKU dan total stok saat ini?",
-    "Cari artikel 9DJ",
-  ]
+  // Suggested prompt pills (permission-aware across active modules)
+  const samplePrompts = useMemo(() => {
+    const role = session?.user?.role
+    const permissions = session?.user?.permissions || []
+    const canLabTest = hasAnyPermission(role, permissions, [
+      "VIEW_LAB_TEST",
+      "MANAGE_LAB_TEST",
+      "UPDATE_LAB_TEST_RESULT",
+    ])
+    const canTracking = hasAnyPermission(role, permissions, [
+      "VIEW_TRACKING",
+      "MANAGE_TRACKING",
+    ])
+
+    const prompts: string[] = []
+    if (canLabTest) {
+      prompts.push("Ada berapa article yang belum pass lab test?")
+    }
+    prompts.push("Tampilkan outsole yang low stock hari ini")
+    prompts.push("Berapa total SKU dan total stok saat ini?")
+    if (canTracking) {
+      prompts.push("Cek status color conform terbaru")
+    } else {
+      prompts.push("Cari artikel 9DJ")
+    }
+    return prompts
+  }, [session?.user?.role, session?.user?.permissions])
 
   // Step 1: Pull Models from Google using the entered API key or existing saved key
   const handlePullModels = async () => {
@@ -174,6 +199,8 @@ export function AiAssistantWidget({ isSuperAdmin: propIsSuperAdmin }: { isSuperA
         // Automatically select the active model or preferred modern flash model
         const preferred =
           models.find((m) => m.id === savedModel) ||
+          models.find((m) => m.id.includes("2.5-flash") && !m.id.includes("lite")) ||
+          models.find((m) => m.id.includes("2.5-flash-lite")) ||
           models.find((m) => m.id.includes("2.0-flash")) ||
           models.find((m) => m.id.includes("1.5-flash")) ||
           models[0]
@@ -281,11 +308,14 @@ export function AiAssistantWidget({ isSuperAdmin: propIsSuperAdmin }: { isSuperA
     setInputValue("")
     setIsLoading(true)
 
-    // Build history for multi-turn context
-    const historyPayload = messages.slice(-6).map((m) => ({
-      role: m.role === "user" ? ("user" as const) : ("model" as const),
-      parts: [{ text: m.content }],
-    }))
+    // Build history for multi-turn context (exclude error bubbles)
+    const historyPayload = messages
+      .filter((m) => !m.isError)
+      .slice(-8)
+      .map((m) => ({
+        role: m.role === "user" ? ("user" as const) : ("model" as const),
+        parts: [{ text: m.content }],
+      }))
 
     try {
       // Chat endpoint utilizes the centralized key saved by Administrator on the server
@@ -317,6 +347,8 @@ export function AiAssistantWidget({ isSuperAdmin: propIsSuperAdmin }: { isSuperA
           id: `assistant-err-${Date.now()}`,
           role: "assistant",
           content: `⚠️ **Pemberitahuan:** ${data.message || "Terjadi kesalahan saat memproses pertanyaan."}`,
+          isError: true,
+          retryPrompt: text,
           timestamp: new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }),
         }
         setMessages((prev) => [...prev, errorMessage])
@@ -328,6 +360,8 @@ export function AiAssistantWidget({ isSuperAdmin: propIsSuperAdmin }: { isSuperA
         role: "assistant",
         content: data.reply,
         toolsUsed: data.toolsUsed,
+        modelUsed: data.modelUsed,
+        fallbackFrom: data.fallbackFrom,
         timestamp: new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }),
       }
 
@@ -337,6 +371,8 @@ export function AiAssistantWidget({ isSuperAdmin: propIsSuperAdmin }: { isSuperA
         id: `assistant-err-${Date.now()}`,
         role: "assistant",
         content: "⚠️ **Koneksi Terputus:** Tidak dapat menghubungi server asisten AI.",
+        isError: true,
+        retryPrompt: text,
         timestamp: new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }),
       }
       setMessages((prev) => [...prev, errorMessage])
@@ -349,49 +385,80 @@ export function AiAssistantWidget({ isSuperAdmin: propIsSuperAdmin }: { isSuperA
     setMessages([])
   }
 
+  // Inline markdown formatter: **bold**, `code`, and *italic*
+  const formatInlineText = (text: string) => {
+    const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g)
+    return parts.map((part, pIdx) => {
+      if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+        return (
+          <strong key={pIdx} className="font-semibold text-foreground">
+            {part.slice(2, -2)}
+          </strong>
+        )
+      }
+      if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+        return (
+          <code
+            key={pIdx}
+            className="px-1 py-0.5 rounded bg-muted text-xs font-mono font-medium"
+          >
+            {part.slice(1, -1)}
+          </code>
+        )
+      }
+      if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
+        return (
+          <em key={pIdx} className="italic">
+            {part.slice(1, -1)}
+          </em>
+        )
+      }
+      return part
+    })
+  }
+
   // Simple formatter for assistant markdown text
   const renderFormattedContent = (content: string) => {
     const lines = content.split("\n")
     return lines.map((line, idx) => {
-      // Bold formatter: **text**
-      const parts = line.split(/(\*\*[^*]+\*\*)/g)
-      const formattedLine = parts.map((part, pIdx) => {
-        if (part.startsWith("**") && part.endsWith("**")) {
-          return (
-            <strong key={pIdx} className="font-semibold text-foreground">
-              {part.slice(2, -2)}
-            </strong>
-          )
-        }
-        // Inline code `code`
-        if (part.startsWith("`") && part.endsWith("`")) {
-          return (
-            <code
-              key={pIdx}
-              className="px-1 py-0.5 rounded bg-muted text-xs font-mono font-medium"
-            >
-              {part.slice(1, -1)}
-            </code>
-          )
-        }
-        return part
-      })
+      const trimmed = line.trim()
+      if (trimmed === "") {
+        return <div key={idx} className="h-1.5" />
+      }
 
-      if (line.startsWith("- ") || line.startsWith("* ")) {
+      const headingMatch = /^(#{1,3})\s+(.+)$/.exec(trimmed)
+      if (headingMatch) {
         return (
-          <li key={idx} className="ml-4 list-disc text-xs sm:text-sm">
-            {formattedLine}
+          <p key={idx} className="text-xs sm:text-sm font-bold text-foreground pt-1">
+            {formatInlineText(headingMatch[2])}
+          </p>
+        )
+      }
+
+      const bulletMatch = /^[-*]\s+(.+)$/.exec(trimmed)
+      if (bulletMatch) {
+        return (
+          <li key={idx} className="ml-4 list-disc text-xs sm:text-sm leading-relaxed">
+            {formatInlineText(bulletMatch[1])}
           </li>
         )
       }
 
-      if (line.trim() === "") {
-        return <div key={idx} className="h-1.5" />
+      const numberedMatch = /^(\d+)\.\s+(.+)$/.exec(trimmed)
+      if (numberedMatch) {
+        return (
+          <div key={idx} className="flex gap-1.5 ml-1 text-xs sm:text-sm leading-relaxed">
+            <span className="font-semibold text-muted-foreground shrink-0">
+              {numberedMatch[1]}.
+            </span>
+            <span>{formatInlineText(numberedMatch[2])}</span>
+          </div>
+        )
       }
 
       return (
         <p key={idx} className="text-xs sm:text-sm leading-relaxed">
-          {formattedLine}
+          {formatInlineText(line)}
         </p>
       )
     })
@@ -683,7 +750,7 @@ export function AiAssistantWidget({ isSuperAdmin: propIsSuperAdmin }: { isSuperA
                         </p>
                         <p className="text-muted-foreground text-xs leading-relaxed">
                           Saya terhubung langsung ke database untuk menjawab kueri stok outsole,
-                          artikel, warna, ukuran, dan mutasi secara akurat.
+                          Lab Test, Purchase Tracking, Color Conform, Tooling, Handover, dan Shoe Last secara akurat.
                         </p>
                       </div>
                     </div>
@@ -738,19 +805,43 @@ export function AiAssistantWidget({ isSuperAdmin: propIsSuperAdmin }: { isSuperA
                       : msg.content}
                   </div>
 
-                  {/* Tools used pill badge */}
-                  {msg.toolsUsed && msg.toolsUsed.length > 0 && (
-                    <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-gray-700/60 flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
-                      <Database className="w-3 h-3 text-primary" />
-                      <span>Data:</span>
-                      {msg.toolsUsed.map((tool) => (
-                        <span
-                          key={tool}
-                          className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-gray-700 font-mono text-[9px] text-slate-700 dark:text-slate-300"
+                  {/* Tools used & fallback model pill badges */}
+                  {( (msg.toolsUsed && msg.toolsUsed.length > 0) || (msg.fallbackFrom && msg.modelUsed) || (msg.isError && msg.retryPrompt) ) && (
+                    <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-gray-700/60 flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-muted-foreground">
+                      <div className="flex flex-wrap items-center gap-1">
+                        {msg.toolsUsed && msg.toolsUsed.length > 0 && (
+                          <>
+                            <Database className="w-3 h-3 text-primary" />
+                            <span>Data:</span>
+                            {msg.toolsUsed.map((tool) => (
+                              <span
+                                key={tool}
+                                className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-gray-700 font-mono text-[9px] text-slate-700 dark:text-slate-300"
+                              >
+                                {tool}
+                              </span>
+                            ))}
+                          </>
+                        )}
+                        {msg.fallbackFrom && msg.modelUsed && (
+                          <span className="px-1.5 py-0.2 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 font-mono text-[9px]">
+                            Fallback: {msg.modelUsed}
+                          </span>
+                        )}
+                      </div>
+                      {msg.isError && msg.retryPrompt && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={isLoading}
+                          onClick={() => handleSendMessage(msg.retryPrompt)}
+                          className="h-6 px-2 text-[10px] gap-1"
                         >
-                          {tool}
-                        </span>
-                      ))}
+                          <RotateCcw className="w-3 h-3" />
+                          Coba Lagi
+                        </Button>
+                      )}
                     </div>
                   )}
 
@@ -805,7 +896,7 @@ export function AiAssistantWidget({ isSuperAdmin: propIsSuperAdmin }: { isSuperA
                 placeholder={
                   !isAiConfigured && !isSuperAdmin
                     ? "Menunggu konfigurasi Kunci API oleh Super Admin..."
-                    : "Tanyakan stok, artikel, atau mutasi..."
+                    : "Tanyakan stok, lab test, tracking PO, conform, atau tooling..."
                 }
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}

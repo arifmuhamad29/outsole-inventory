@@ -11,6 +11,7 @@ export const CACHE_TAGS = {
   CONFORM: "conform",
   HANDOVER: "handover",
   USERS: "users",
+  AI_SETTINGS: "ai-settings",
 } as const
 
 export type CacheTag = (typeof CACHE_TAGS)[keyof typeof CACHE_TAGS]

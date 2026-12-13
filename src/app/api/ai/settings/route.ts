@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { getLiveSessionUser } from "@/lib/auth-guard"
 import {
   getAiSystemConfigStatus,
   saveAiSystemConfig,
@@ -9,15 +9,15 @@ import {
 // GET: Check AI configuration status and active model
 export async function GET() {
   try {
-    const session = await auth()
-    if (!session?.user?.id) {
+    const liveUser = await getLiveSessionUser()
+    if (!liveUser) {
       return NextResponse.json(
         { success: false, message: "Unauthorized. Silakan login terlebih dahulu." },
         { status: 401 }
       )
     }
 
-    const isSuperAdmin = session.user.role === "SUPER_ADMIN"
+    const isSuperAdmin = liveUser.role === "SUPER_ADMIN"
     const status = await getAiSystemConfigStatus()
 
     return NextResponse.json({
@@ -39,15 +39,15 @@ export async function GET() {
 // POST: Save AI configuration (Only SUPER_ADMIN)
 export async function POST(req: Request) {
   try {
-    const session = await auth()
-    if (!session?.user?.id) {
+    const liveUser = await getLiveSessionUser()
+    if (!liveUser) {
       return NextResponse.json(
         { success: false, message: "Unauthorized. Silakan login terlebih dahulu." },
         { status: 401 }
       )
     }
 
-    if (session.user.role !== "SUPER_ADMIN") {
+    if (liveUser.role !== "SUPER_ADMIN") {
       return NextResponse.json(
         {
           success: false,

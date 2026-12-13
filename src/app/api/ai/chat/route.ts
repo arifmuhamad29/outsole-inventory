@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { getLiveSessionUser } from "@/lib/auth-guard"
 import { processAiInventoryChat, ChatMessage } from "@/services/ai.service"
 
 export async function POST(req: Request) {
   try {
-    const session = await auth()
-    if (!session?.user?.id) {
+    const liveUser = await getLiveSessionUser()
+    if (!liveUser) {
       return NextResponse.json(
         { success: false, message: "Unauthorized. Silakan login terlebih dahulu." },
         { status: 401 }
@@ -26,7 +26,7 @@ export async function POST(req: Request) {
 
     // If SUPER_ADMIN provides an explicit override (e.g. testing), allow it;
     // otherwise processAiInventoryChat automatically uses the centralized database config.
-    const isSuperAdmin = session.user.role === "SUPER_ADMIN"
+    const isSuperAdmin = liveUser.role === "SUPER_ADMIN"
     const apiKeyOverride =
       isSuperAdmin && typeof customApiKey === "string" && customApiKey.trim()
         ? customApiKey.trim()
@@ -41,7 +41,13 @@ export async function POST(req: Request) {
       message.trim(),
       chatHistory,
       apiKeyOverride,
-      modelOverride
+      modelOverride,
+      {
+        id: liveUser.id,
+        name: liveUser.name,
+        role: liveUser.role,
+        permissions: liveUser.permissions,
+      }
     )
 
     return NextResponse.json({
@@ -49,6 +55,7 @@ export async function POST(req: Request) {
       reply: result.reply,
       toolsUsed: result.toolsUsed,
       modelUsed: result.modelUsed,
+      fallbackFrom: result.fallbackFrom,
     })
   } catch (error) {
     console.error("AI Chat API Error:", error)
