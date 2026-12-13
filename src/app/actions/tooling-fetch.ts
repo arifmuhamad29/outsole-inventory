@@ -1,11 +1,11 @@
 "use server"
 
-import { auth } from "@/lib/auth"
+import { getLiveSessionUser } from "@/lib/auth-guard"
 import prisma from "@/lib/prisma"
 
 export async function getToolingModels() {
-  const session = await auth()
-  if (!session?.user?.id) {
+  const user = await getLiveSessionUser()
+  if (!user) {
     throw new Error("Unauthorized")
   }
 
@@ -16,13 +16,13 @@ export async function getToolingModels() {
           phases: true,
         },
         orderBy: {
-          sortOrder: 'asc'
+          sortOrder: "asc",
         },
-      }
+      },
     },
     orderBy: {
-      name: 'asc'
-    }
+      name: "asc",
+    },
   })
 
   return models

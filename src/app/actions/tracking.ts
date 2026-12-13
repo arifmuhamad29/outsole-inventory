@@ -1,6 +1,7 @@
 "use server"
 
 import { auth } from "@/lib/auth"
+import { getLiveSessionUser } from "@/lib/auth-guard"
 import prisma from "@/lib/prisma"
 import { createNotification } from "./notification"
 import { revalidatePath } from "next/cache"
@@ -73,6 +74,8 @@ export async function deleteSeason(id: string) {
   })
 }
 
+let nullSeasonMigrationChecked = false
+
 // ============================
 // FETCH: Get tracking entries (Grouped by Batch)
 // ============================
@@ -80,27 +83,29 @@ export async function getTrackingEntries(params: {
   search?: string
   seasonId?: string
 }) {
-  const session = await auth()
-  if (!session?.user?.id) {
+  const user = await getLiveSessionUser()
+  if (!user) {
     throw new Error("Unauthorized")
   }
 
   // --- AUTO MIGRATION LOGIC ---
-  // If any PurchaseTracking record has no seasonId, assign it to a default "SS27" season.
-  const nullSeasonsCount = await prisma.purchaseTracking.count({
-    where: { seasonId: null }
-  })
-
-  if (nullSeasonsCount > 0) {
-    // Find or create SS27
-    let defaultSeason = await prisma.season.findUnique({ where: { name: "SS27" } })
-    if (!defaultSeason) {
-      defaultSeason = await prisma.season.create({ data: { name: "SS27" } })
-    }
-    await prisma.purchaseTracking.updateMany({
-      where: { seasonId: null },
-      data: { seasonId: defaultSeason.id }
+  // Run once per server instance to bind any legacy rows missing seasonId to SS27
+  if (!nullSeasonMigrationChecked) {
+    const nullSeasonsCount = await prisma.purchaseTracking.count({
+      where: { seasonId: null }
     })
+
+    if (nullSeasonsCount > 0) {
+      let defaultSeason = await prisma.season.findUnique({ where: { name: "SS27" } })
+      if (!defaultSeason) {
+        defaultSeason = await prisma.season.create({ data: { name: "SS27" } })
+      }
+      await prisma.purchaseTracking.updateMany({
+        where: { seasonId: null },
+        data: { seasonId: defaultSeason.id }
+      })
+    }
+    nullSeasonMigrationChecked = true
   }
 
   const whereClause: import("@prisma/client").Prisma.PurchaseTrackingWhereInput = {}
@@ -156,19 +161,8 @@ export async function getTrackingEntries(params: {
     },
   })
 
-  // 3. Get the aggregates (Sum of quantity, Count of sizes) for these specific batches
+  // 2. Fetch detailed size rows once and derive aggregates in O(N) memory
   const batchIds = uniqueBatchesForPage.map((b) => b.batchId)
-  
-  const aggregates = batchIds.length > 0
-    ? await prisma.purchaseTracking.groupBy({
-        by: ["batchId"],
-        where: { batchId: { in: batchIds } },
-        _sum: { quantity: true },
-        _count: { size: true },
-      })
-    : []
-
-  // Get all rows to extract detailed sizes
   const allBatchRows = batchIds.length > 0
     ? await prisma.purchaseTracking.findMany({
         where: { batchId: { in: batchIds } },
@@ -176,23 +170,36 @@ export async function getTrackingEntries(params: {
       })
     : []
 
-  // 4. Merge the data — truncate imageUrl to reduce payload
-  const entries = uniqueBatchesForPage.map((batch) => {
-    const agg = aggregates.find((a) => a.batchId === batch.batchId)
-    const sizesData = allBatchRows
-      .filter((r) => r.batchId === batch.batchId)
-      .map(r => ({ size: r.size, quantity: r.quantity }))
+  const batchSummaryMap = new Map<
+    string,
+    { sizesData: { size: string; quantity: number }[]; totalQuantity: number; totalSizes: number }
+  >()
+  for (const row of allBatchRows) {
+    const existing = batchSummaryMap.get(row.batchId)
+    if (existing) {
+      existing.sizesData.push({ size: row.size, quantity: row.quantity })
+      existing.totalQuantity += row.quantity
+      existing.totalSizes += 1
+    } else {
+      batchSummaryMap.set(row.batchId, {
+        sizesData: [{ size: row.size, quantity: row.quantity }],
+        totalQuantity: row.quantity,
+        totalSizes: 1,
+      })
+    }
+  }
 
+  // 3. Merge the data
+  const entries = uniqueBatchesForPage.map((batch) => {
+    const summary = batchSummaryMap.get(batch.batchId)
     return {
       ...batch,
-      // Truncate massive Base64 for listing — keep only first 200 chars as a thumbnail hint
-      // The full image is fetched separately when editing
       imageUrl: batch.imageUrl
         ? (batch.imageUrl.length > 500 ? batch.imageUrl : batch.imageUrl)
         : null,
-      sizesData,
-      totalQuantity: agg?._sum?.quantity || 0,
-      totalSizes: agg?._count?.size || 0,
+      sizesData: summary?.sizesData ?? [],
+      totalQuantity: summary?.totalQuantity ?? 0,
+      totalSizes: summary?.totalSizes ?? 0,
     }
   })
 
@@ -263,16 +270,6 @@ export async function getPublicTrackingEntries(params: {
   })
 
   const batchIds = uniqueBatchesForPage.map((b) => b.batchId)
-  
-  const aggregates = batchIds.length > 0
-    ? await prisma.purchaseTracking.groupBy({
-        by: ["batchId"],
-        where: { batchId: { in: batchIds } },
-        _sum: { quantity: true },
-        _count: { size: true },
-      })
-    : []
-
   const allBatchRows = batchIds.length > 0
     ? await prisma.purchaseTracking.findMany({
         where: { batchId: { in: batchIds } },
@@ -280,20 +277,35 @@ export async function getPublicTrackingEntries(params: {
       })
     : []
 
-  const entries = uniqueBatchesForPage.map((batch) => {
-    const agg = aggregates.find((a) => a.batchId === batch.batchId)
-    const sizesData = allBatchRows
-      .filter((r) => r.batchId === batch.batchId)
-      .map(r => ({ size: r.size, quantity: r.quantity }))
+  const batchSummaryMap = new Map<
+    string,
+    { sizesData: { size: string; quantity: number }[]; totalQuantity: number; totalSizes: number }
+  >()
+  for (const row of allBatchRows) {
+    const existing = batchSummaryMap.get(row.batchId)
+    if (existing) {
+      existing.sizesData.push({ size: row.size, quantity: row.quantity })
+      existing.totalQuantity += row.quantity
+      existing.totalSizes += 1
+    } else {
+      batchSummaryMap.set(row.batchId, {
+        sizesData: [{ size: row.size, quantity: row.quantity }],
+        totalQuantity: row.quantity,
+        totalSizes: 1,
+      })
+    }
+  }
 
+  const entries = uniqueBatchesForPage.map((batch) => {
+    const summary = batchSummaryMap.get(batch.batchId)
     return {
       ...batch,
       imageUrl: batch.imageUrl
         ? (batch.imageUrl.length > 500 ? batch.imageUrl : batch.imageUrl)
         : null,
-      sizesData,
-      totalQuantity: agg?._sum?.quantity || 0,
-      totalSizes: agg?._count?.size || 0,
+      sizesData: summary?.sizesData ?? [],
+      totalQuantity: summary?.totalQuantity ?? 0,
+      totalSizes: summary?.totalSizes ?? 0,
     }
   })
 
@@ -309,8 +321,8 @@ export async function getPublicTrackingEntries(params: {
 // FETCH: Get all model names from ShoeModel
 // ============================
 export async function getModelNamesFromTooling() {
-  const session = await auth()
-  if (!session?.user?.id) {
+  const user = await getLiveSessionUser()
+  if (!user) {
     throw new Error("Unauthorized")
   }
 
@@ -326,8 +338,8 @@ export async function getModelNamesFromTooling() {
 // FETCH: Get all sizes for a specific batch (For Editing)
 // ============================
 export async function getBatchSizes(batchId: string) {
-  const session = await auth()
-  if (!session?.user?.id) {
+  const user = await getLiveSessionUser()
+  if (!user) {
     throw new Error("Unauthorized")
   }
 

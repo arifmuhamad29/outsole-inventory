@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma"
+import { Prisma, type Transaction } from "@prisma/client"
 import { DebouncedSearch } from "@/components/ui/DebouncedSearch"
 import { StatusFilter } from "@/components/ui/StatusFilter"
 import { RowsPerPageFilter } from "@/components/ui/RowsPerPageFilter"
@@ -59,53 +60,64 @@ export default async function PublicInventoryPage(props: {
   const limit = typeof rawLimit === 'string' ? Math.max(1, parseInt(rawLimit) || 48) : 48
   const skip = (currentPage - 1) * limit
 
-  // 1. Fetch paginated outsoles and total count concurrently using prisma.$transaction
-  const [outsolesRaw, totalCount] = await prisma.$transaction([
+  const hasActiveFilter = Boolean(
+    search ||
+      model ||
+      article ||
+      color ||
+      size ||
+      poNumber ||
+      soleType ||
+      bottomTreatment ||
+      (statusFilter && statusFilter !== "all")
+  )
+
+  // 1. Fetch paginated outsoles, counts, and overall stock aggregate concurrently
+  const [outsolesRaw, filteredCount, totalSku, stockAgg] = await Promise.all([
     prisma.outsole.findMany({
       where: whereClause,
-      orderBy: { updatedAt: 'desc' },
+      orderBy: { updatedAt: "desc" },
       skip,
-      take: limit
+      take: limit,
     }),
-    prisma.outsole.count({
-      where: whereClause
-    })
-  ])
-
-  // 2. Fetch overall SKUs and Stock aggregate in parallel
-  const [totalSku, stockAgg] = await Promise.all([
+    hasActiveFilter ? prisma.outsole.count({ where: whereClause }) : Promise.resolve<number | null>(null),
     prisma.outsole.count({ where: { isActive: true } }),
     prisma.outsole.aggregate({
       _sum: { stock: true },
-      where: { isActive: true }
-    })
+      where: { isActive: true },
+    }),
   ])
+  const totalCount = filteredCount ?? totalSku
   const realTotalStock = stockAgg._sum.stock || 0
 
-  // 3. Fetch transaction details only for the outsoles currently visible
-  const outsoleIds = outsolesRaw.map(o => o.id)
+  // 2. Fetch latest INBOUND and OUTBOUND transaction per visible outsole in 1 SQL query
+  const outsoleIds = outsolesRaw.map((o) => o.id)
+  const latestTransactions =
+    outsoleIds.length > 0
+      ? await prisma.$queryRaw<Transaction[]>`
+          SELECT DISTINCT ON ("outsoleId", "type")
+            "id", "outsoleId", "userId", "type", "qty", "notes", "createdAt"
+          FROM "Transaction"
+          WHERE "outsoleId" IN (${Prisma.join(outsoleIds)})
+            AND "type" IN ('INBOUND'::"TransactionType", 'OUTBOUND'::"TransactionType")
+          ORDER BY "outsoleId", "type", "createdAt" DESC
+        `
+      : []
 
-  const [lastOutbounds, lastInbounds] = await Promise.all([
-    outsoleIds.length > 0 ? prisma.transaction.findMany({
-      where: { outsoleId: { in: outsoleIds }, type: 'OUTBOUND' },
-      orderBy: { createdAt: 'desc' },
-      distinct: ['outsoleId']
-    }) : [],
-    outsoleIds.length > 0 ? prisma.transaction.findMany({
-      where: { outsoleId: { in: outsoleIds }, type: 'INBOUND' },
-      orderBy: { createdAt: 'desc' },
-      distinct: ['outsoleId']
-    }) : []
-  ])
+  const txByOutsoleId = new Map<string, Transaction[]>()
+  for (const tx of latestTransactions) {
+    const existing = txByOutsoleId.get(tx.outsoleId)
+    if (existing) {
+      existing.push(tx)
+    } else {
+      txByOutsoleId.set(tx.outsoleId, [tx])
+    }
+  }
 
-  const outsoles = outsolesRaw.map(o => {
-    const ob = lastOutbounds.find(t => t.outsoleId === o.id)
-    const ib = lastInbounds.find(t => t.outsoleId === o.id)
-    const transactions = []
-    if (ob) transactions.push(ob)
-    if (ib) transactions.push(ib)
-    return { ...o, transactions }
-  })
+  const outsoles = outsolesRaw.map((o) => ({
+    ...o,
+    transactions: txByOutsoleId.get(o.id) ?? [],
+  }))
 
   const isFiltered = totalCount !== totalSku
 

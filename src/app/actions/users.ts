@@ -2,6 +2,7 @@
 
 import prisma from "@/lib/prisma"
 import { auth } from "@/lib/auth"
+import { getLiveSessionUser } from "@/lib/auth-guard"
 import bcrypt from "bcryptjs"
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
@@ -16,8 +17,8 @@ const userSchema = z.object({
 
 export async function getUsersAction() {
   try {
-    const session = await auth()
-    if (!session || session.user.role !== "SUPER_ADMIN") {
+    const user = await getLiveSessionUser()
+    if (!user || user.role !== "SUPER_ADMIN") {
       throw new Error("Unauthorized Access")
     }
 

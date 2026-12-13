@@ -1,10 +1,12 @@
-import * as XLSX from "xlsx"
-
 /**
  * Generate and download an Excel (.xlsx) file from JSON data.
- * Runs entirely on the client side.
+ * Dynamically imports SheetJS on demand to keep initial route bundles lean.
  */
-export function downloadExcel(data: Record<string, unknown>[], filename: string) {
+export async function downloadExcel(
+  data: Record<string, unknown>[],
+  filename: string
+) {
+  const XLSX = await import("xlsx")
   const worksheet = XLSX.utils.json_to_sheet(data)
 
   // Auto-size columns based on header + data length

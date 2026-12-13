@@ -247,6 +247,8 @@ model Handover {
   
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+
+  @@index([date(sort: Desc)])
 }
 
 model HandoverItem {
@@ -308,6 +310,7 @@ model PurchaseTracking {
   @@index([modelName])
   @@index([isOrdered])
   @@index([seasonId])
+  @@index([seasonId, sortOrder, createdAt(sort: Desc)])
 }
 
 model Season {
@@ -409,6 +412,7 @@ model ColorConformHistory {
   @@index([status])
   @@index([confirmDate])
   @@index([projectDev])
+  @@index([confirmDate(sort: Asc), submissionNo(sort: Asc), createdAt(sort: Asc)])
 }
 
 // ============================================================

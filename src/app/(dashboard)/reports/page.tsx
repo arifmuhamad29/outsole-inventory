@@ -131,7 +131,7 @@ export default function ReportsPage() {
         })
         return
       }
-      downloadExcel(data, `${FILENAME_MAP[key]}_${getDateSuffix()}`)
+      await downloadExcel(data, `${FILENAME_MAP[key]}_${getDateSuffix()}`)
       toast.success("Excel exported successfully!", {
         description: `${data.length} records downloaded as ${FILENAME_MAP[key]}.xlsx`,
         icon: <CheckCircle2 className="h-4 w-4" />,
