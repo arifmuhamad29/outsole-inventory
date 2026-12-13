@@ -2,6 +2,21 @@ import { NextResponse } from "next/server"
 import { getLiveSessionUser } from "@/lib/auth-guard"
 import { fetchRustApi, getRustBaseUrl, isRustFeatureEnabled } from "@/lib/rust-client"
 
+async function parseDiagnosticResponse(res: Response): Promise<unknown> {
+  const text = await res.text()
+  try {
+    return JSON.parse(text)
+  } catch {
+    return {
+      status: res.status,
+      contentType: res.headers.get("content-type"),
+      redirected: res.redirected,
+      url: res.url,
+      bodyPreview: text.slice(0, 180),
+    }
+  }
+}
+
 export async function GET(req: Request) {
   const user = await getLiveSessionUser()
   if (!user) {
@@ -19,6 +34,7 @@ export async function GET(req: Request) {
   }
 
   const requestOrigin = new URL(req.url).origin
+  const incomingCookie = req.headers.get("cookie")
   const baseUrl = getRustBaseUrl(requestOrigin)
 
   let health: unknown = null
@@ -27,9 +43,14 @@ export async function GET(req: Request) {
 
   try {
     const [healthRes, whoamiRes] = await Promise.all([
-      fetchRustApi("/api/rust/health", { requestOrigin, timeoutMs: 8000 }),
+      fetchRustApi("/api/rust/health", {
+        requestOrigin,
+        incomingCookie,
+        timeoutMs: 8000,
+      }),
       fetchRustApi("/api/rust/whoami", {
         requestOrigin,
+        incomingCookie,
         timeoutMs: 8000,
         actor: {
           id: user.id,
@@ -41,8 +62,8 @@ export async function GET(req: Request) {
       }),
     ])
 
-    health = await healthRes.json().catch(() => ({ status: healthRes.status }))
-    whoami = await whoamiRes.json().catch(() => ({ status: whoamiRes.status }))
+    health = await parseDiagnosticResponse(healthRes)
+    whoami = await parseDiagnosticResponse(whoamiRes)
   } catch (err) {
     error = err instanceof Error ? err.message : "Failed to reach Rust API"
   }
@@ -65,4 +86,3 @@ export async function GET(req: Request) {
     },
   })
 }
-

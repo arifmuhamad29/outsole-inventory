@@ -6,7 +6,7 @@ const { auth } = NextAuth(authConfig)
 import { NextResponse } from "next/server"
 
 const publicRoutes = ["/login"]
-const openRoutes = ["/public", "/api/logout"]
+const openRoutes = ["/public", "/api/logout", "/api/rust"]
 
 // Simple in-memory rate limiter for Edge environment
 type RateLimitInfo = { count: number; expiresAt: number }
@@ -107,6 +107,6 @@ export default auth((req) => {
 
 export const config = {
   matcher: [
-    '/((?!api/auth|_next/static|_next/image|favicon.ico|manifest.json|manifest.webmanifest|sw.js|workbox-.*|icon-.*\\.png|public/.*).*)',
+    '/((?!api/auth|api/rust|_next/static|_next/image|favicon.ico|manifest.json|manifest.webmanifest|sw.js|workbox-.*|icon-.*\\.png|public/.*).*)',
   ],
 }

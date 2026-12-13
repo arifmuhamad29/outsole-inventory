@@ -47,6 +47,26 @@ export function buildInternalRustHeaders(actor: RustInternalActor): Record<strin
   }
 }
 
+export function extractVercelPreviewCookie(
+  cookieHeader?: string | null
+): string | null {
+  if (!cookieHeader) {
+    return null
+  }
+
+  const vercelCookies = cookieHeader
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => {
+      const eqIdx = part.indexOf("=")
+      if (eqIdx <= 0) return false
+      const name = part.slice(0, eqIdx).trim()
+      return name.startsWith("_vercel_")
+    })
+
+  return vercelCookies.length > 0 ? vercelCookies.join("; ") : null
+}
+
 export async function fetchRustApi(
   path: string,
   options?: {
@@ -54,6 +74,7 @@ export async function fetchRustApi(
     method?: string
     body?: unknown
     requestOrigin?: string
+    incomingCookie?: string | null
     timeoutMs?: number
   }
 ): Promise<Response> {
@@ -64,6 +85,16 @@ export async function fetchRustApi(
   const headers: Record<string, string> = {}
   if (options?.actor) {
     Object.assign(headers, buildInternalRustHeaders(options.actor))
+  }
+
+  const vercelCookie = extractVercelPreviewCookie(options?.incomingCookie)
+  if (vercelCookie) {
+    headers["cookie"] = vercelCookie
+  }
+
+  const bypassSecret = process.env.VERCEL_AUTOMATION_BYPASS_SECRET?.trim()
+  if (bypassSecret) {
+    headers["x-vercel-protection-bypass"] = bypassSecret
   }
 
   let body: string | undefined

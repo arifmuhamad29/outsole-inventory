@@ -26,6 +26,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ type: st
               permissions: guard.user.permissions,
             },
             requestOrigin: new URL(req.url).origin,
+            incomingCookie: req.headers.get("cookie"),
             timeoutMs: 15000,
           }
         )
