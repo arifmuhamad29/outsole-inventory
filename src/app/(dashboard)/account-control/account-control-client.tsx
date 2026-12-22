@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import { useRouter } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { ShieldAlert, Plus, Trash2, Loader2, RefreshCw, KeyRound, LogOut } from "lucide-react"
 import { format } from "date-fns"
@@ -68,6 +69,7 @@ export function AccountControlClient({
   initialUsers: UserItem[]
   initialIsSuperAdmin: boolean
 }) {
+  const router = useRouter()
   const { data: session } = useSession()
   const isSuperAdmin = initialIsSuperAdmin || session?.user?.role === "SUPER_ADMIN"
 
@@ -294,7 +296,7 @@ export function AccountControlClient({
                         size="sm" 
                         onClick={() => setEditingCredentialsFor(user)}
                         className="h-8 w-8 p-0 text-slate-500 hover:text-blue-600"
-                        title="Edit Username & Password"
+                        title="Edit Nama, Username & Password"
                       >
                         <UserCog className="w-4 h-4" />
                       </Button>
@@ -390,16 +392,21 @@ export function AccountControlClient({
       <Dialog open={!!editingCredentialsFor} onOpenChange={(open) => !open && setEditingCredentialsFor(null)}>
         <DialogContent className="sm:max-w-[425px]">
           <DialogHeader>
-            <DialogTitle>Ubah Username / Password</DialogTitle>
+            <DialogTitle>Ubah Nama, Username &amp; Password</DialogTitle>
             <DialogDescription>
-              Ganti username atau password untuk <strong>{editingCredentialsFor?.name}</strong>.
+              Ganti nama tampilan, username, atau password untuk <strong>{editingCredentialsFor?.name}</strong>.
             </DialogDescription>
           </DialogHeader>
           {editingCredentialsFor && (
             <CredentialsForm
               userId={editingCredentialsFor.id}
+              currentName={editingCredentialsFor.name}
               currentUsername={editingCredentialsFor.username}
-              onSuccess={() => { setEditingCredentialsFor(null); fetchUsers(); }}
+              onSuccess={() => {
+                setEditingCredentialsFor(null)
+                fetchUsers()
+                router.refresh()
+              }}
               onCancel={() => setEditingCredentialsFor(null)}
             />
           )}

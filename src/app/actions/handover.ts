@@ -175,7 +175,7 @@ export async function submitHandoverAction(data: HandoverPayload): Promise<{ suc
       return { success: false, message: guard.message }
     }
 
-    const actualGiver = guard.user.username || guard.user.name || "SYSTEM"
+    const actualGiver = guard.user.name || guard.user.username || "SYSTEM"
     const { date, recipient, modelName, codeLast, items } = data
 
     await prisma.$transaction(async (tx) => {
@@ -447,7 +447,7 @@ export async function submitOutsoleHandoverAction(data: OutsoleHandoverScannerPa
       return { success: false, message: guard.message }
     }
 
-    const actualGiver = guard.user.username || guard.user.name || "SYSTEM"
+    const actualGiver = guard.user.name || guard.user.username || "SYSTEM"
     const { date, recipient, items } = data
 
     await prisma.$transaction(async (tx) => {

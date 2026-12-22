@@ -187,7 +187,12 @@ export async function updateUserPermissionsAction(id: string, permissions: strin
   }
 }
 
-export async function updateUserCredentialsAction(id: string, username?: string, password?: string) {
+export async function updateUserCredentialsAction(
+  id: string,
+  username?: string,
+  password?: string,
+  name?: string
+) {
   try {
     const liveUser = await getLiveSessionUser()
     if (!liveUser || liveUser.role !== "SUPER_ADMIN") {
@@ -195,6 +200,14 @@ export async function updateUserCredentialsAction(id: string, username?: string,
     }
 
     const dataToUpdate: Record<string, string> = {}
+
+    if (name !== undefined) {
+      const trimmedName = name.trim()
+      if (trimmedName.length < 2) {
+        return { success: false, message: "Nama minimal 2 karakter" }
+      }
+      dataToUpdate.name = trimmedName
+    }
 
     if (username) {
       if (username.length < 3) return { success: false, message: "Username minimal 3 karakter" }
@@ -221,7 +234,8 @@ export async function updateUserCredentialsAction(id: string, username?: string,
     
     invalidateCacheTags(CACHE_TAGS.USERS)
     revalidatePath("/account-control")
-    return { success: true, message: "Kredensial berhasil diperbarui" }
+    revalidatePath("/")
+    return { success: true, message: "Profil & kredensial berhasil diperbarui" }
   } catch (error) {
     console.error("Error updating user credentials:", error)
     return { success: false, message: "Terjadi kesalahan server" }

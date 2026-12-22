@@ -10,22 +10,31 @@ import { Input } from "@/components/ui/input"
 import { updateUserCredentialsAction } from "@/app/actions/users"
 
 type FormData = {
+  name: string
   username: string
   password?: string
 }
 
 interface CredentialsFormProps {
   userId: string
+  currentName: string
   currentUsername: string
   onSuccess: () => void
   onCancel: () => void
 }
 
-export function CredentialsForm({ userId, currentUsername, onSuccess, onCancel }: CredentialsFormProps) {
+export function CredentialsForm({
+  userId,
+  currentName,
+  currentUsername,
+  onSuccess,
+  onCancel,
+}: CredentialsFormProps) {
   const [isPending, setIsPending] = useState(false)
   
   const { register, handleSubmit, formState: { errors } } = useForm<FormData>({
     defaultValues: {
+      name: currentName,
       username: currentUsername,
       password: ""
     }
@@ -34,17 +43,24 @@ export function CredentialsForm({ userId, currentUsername, onSuccess, onCancel }
   const onSubmit = async (data: FormData) => {
     setIsPending(true)
     try {
-      // Only send password if it's not empty
+      // Only send fields that were modified
+      const trimmedName = data.name.trim()
+      const payloadName = trimmedName !== currentName ? trimmedName : undefined
       const payloadPassword = data.password && data.password.trim() !== "" ? data.password : undefined
       const payloadUsername = data.username !== currentUsername ? data.username : undefined
 
-      if (!payloadPassword && !payloadUsername) {
+      if (!payloadName && !payloadPassword && !payloadUsername) {
         toast.info("Tidak ada perubahan yang dilakukan")
         onCancel()
         return
       }
 
-      const res = await updateUserCredentialsAction(userId, payloadUsername, payloadPassword)
+      const res = await updateUserCredentialsAction(
+        userId,
+        payloadUsername,
+        payloadPassword,
+        payloadName
+      )
       
       if (res.success) {
         toast.success(res.message)
@@ -52,7 +68,7 @@ export function CredentialsForm({ userId, currentUsername, onSuccess, onCancel }
       } else {
         toast.error(res.message)
       }
-    } catch (error) {
+    } catch {
       toast.error("Terjadi kesalahan yang tidak terduga")
     } finally {
       setIsPending(false)
@@ -61,6 +77,18 @@ export function CredentialsForm({ userId, currentUsername, onSuccess, onCancel }
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 pt-4">
+      <div className="space-y-2">
+        <label className="text-sm font-medium leading-none">Nama Tampilan</label>
+        <Input
+          {...register("name", {
+            required: "Nama wajib diisi",
+            minLength: { value: 2, message: "Minimal 2 karakter" },
+          })}
+          placeholder="Contoh: Arif"
+        />
+        {errors.name && <p className="text-xs text-red-500">{errors.name.message}</p>}
+      </div>
+
       <div className="space-y-2">
         <label className="text-sm font-medium leading-none">Username Baru</label>
         <Input 
