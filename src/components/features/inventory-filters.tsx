@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useTransition } from "react"
+import { useState, useEffect, useRef, useTransition } from "react"
 import { useRouter, usePathname, useSearchParams } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -30,6 +30,7 @@ export function InventoryFilters() {
 
   // Track panel open/close
   const [isOpen, setIsOpen] = useState(false)
+  const containerRef = useRef<HTMLDivElement>(null)
 
   // Local state for filter fields
   const [model, setModel] = useState(searchParams.get("model") || "")
@@ -52,6 +53,35 @@ export function InventoryFilters() {
     setSoleType(searchParams.get("soleType") || "all")
     setBottomTreatment(searchParams.get("bottomTreatment") || "all")
   }, [searchParams])
+
+  // Close panel on Escape key or outside click (ignoring portaled Select dropdowns)
+  useEffect(() => {
+    if (!isOpen) return
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsOpen(false)
+      }
+    }
+
+    const handlePointerDown = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as HTMLElement | null
+      if (!target) return
+      if (containerRef.current?.contains(target)) return
+      if (target.closest('[data-slot="select-content"], [role="listbox"]')) return
+      setIsOpen(false)
+    }
+
+    document.addEventListener("keydown", handleKeyDown)
+    document.addEventListener("mousedown", handlePointerDown)
+    document.addEventListener("touchstart", handlePointerDown)
+
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown)
+      document.removeEventListener("mousedown", handlePointerDown)
+      document.removeEventListener("touchstart", handlePointerDown)
+    }
+  }, [isOpen])
 
   // Count active specific filters (excluding search & status which have own UI, but counted for badge)
   const activeFiltersCount = [
@@ -124,7 +154,7 @@ export function InventoryFilters() {
   }
 
   return (
-    <div className="relative">
+    <div ref={containerRef} className="relative">
       {/* Filter Toggle Button */}
       <Button
         type="button"
@@ -151,7 +181,14 @@ export function InventoryFilters() {
 
       {/* Expandable Filter Card Popover / Panel */}
       {isOpen && (
-        <div className="absolute right-0 top-11 z-50 w-[320px] sm:w-[460px] p-4 bg-white dark:bg-gray-800 border border-slate-200 dark:border-gray-700 rounded-lg shadow-xl animate-in fade-in-0 zoom-in-95">
+        <>
+          {/* Mobile / Narrow Tablet Backdrop */}
+          <div
+            className="fixed inset-0 z-[45] bg-black/40 backdrop-blur-[1px] md:hidden"
+            onClick={() => setIsOpen(false)}
+            aria-hidden="true"
+          />
+          <div className="fixed inset-x-3 top-1/2 -translate-y-1/2 z-50 mx-auto w-auto max-w-[460px] max-h-[85vh] overflow-y-auto md:absolute md:inset-auto md:right-0 md:top-11 md:translate-y-0 md:mx-0 md:w-[460px] md:max-w-[calc(100vw-2rem)] md:max-h-none md:overflow-visible p-4 bg-white dark:bg-gray-800 border border-slate-200 dark:border-gray-700 rounded-lg shadow-xl animate-in fade-in-0 zoom-in-95">
           <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100 dark:border-gray-700">
             <div className="flex items-center gap-2">
               <Filter className="h-4 w-4 text-primary" />
@@ -244,10 +281,10 @@ export function InventoryFilters() {
               <div className="space-y-1">
                 <Label className="text-xs font-medium">Jenis Sol</Label>
                 <Select value={soleType} onValueChange={(val) => setSoleType(val || "all")}>
-                  <SelectTrigger className="h-8 text-xs bg-slate-50 dark:bg-gray-900">
+                  <SelectTrigger className="h-8 w-full text-xs bg-slate-50 dark:bg-gray-900">
                     <SelectValue placeholder="Semua Jenis Sol" />
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent className="z-[60]">
                     <SelectItem value="all">Semua Jenis Sol</SelectItem>
                     <SelectItem value="After Stockfit">After Stockfit</SelectItem>
                     <SelectItem value="Component">Component</SelectItem>
@@ -265,10 +302,10 @@ export function InventoryFilters() {
                   value={bottomTreatment}
                   onValueChange={(val) => setBottomTreatment(val || "all")}
                 >
-                  <SelectTrigger className="h-8 text-xs bg-slate-50 dark:bg-gray-900">
+                  <SelectTrigger className="h-8 w-full text-xs bg-slate-50 dark:bg-gray-900">
                     <SelectValue placeholder="Semua Treatment" />
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent className="z-[60]">
                     <SelectItem value="all">Semua Treatment</SelectItem>
                     <SelectItem value="None">None</SelectItem>
                     <SelectItem value="Spray">Spray</SelectItem>
@@ -297,6 +334,7 @@ export function InventoryFilters() {
             </div>
           </form>
         </div>
+        </>
       )}
     </div>
   )
