@@ -425,7 +425,6 @@ export function LabTestClient({ initialData }: { initialData: LabTestInitialData
   // Print Nota Serah Terima Preview Modal State
   const [isPrintPreviewOpen, setIsPrintPreviewOpen] = useState(false)
   const [printDocNumber, setPrintDocNumber] = useState("")
-  const [printDateLabel, setPrintDateLabel] = useState("")
   const [printGiver, setPrintGiver] = useState("")
   const [printRecipient, setPrintRecipient] = useState("")
   const [printGeneralNote, setPrintGeneralNote] = useState("")
@@ -607,7 +606,6 @@ export function LabTestClient({ initialData }: { initialData: LabTestInitialData
       })
       .replace(":", "")
     setPrintDocNumber(`NST-LAB-${wibDateCompact}-${wibTimeCompact}`)
-    setPrintDateLabel(formatWibDateTimeShort(now.toISOString()))
 
     const uniqueGivers = Array.from(
       new Set(selectedItems.map((i) => (i.submittedByName || "").trim()).filter(Boolean))
@@ -3440,7 +3438,6 @@ export function LabTestClient({ initialData }: { initialData: LabTestInitialData
             <PrintableLabTestHandover
               items={selectedItems}
               docNumber={printDocNumber}
-              printedAtLabel={printDateLabel}
               giverName={printGiver}
               recipientName={printRecipient}
               receiptNote={printGeneralNote}
@@ -3475,7 +3472,6 @@ export function LabTestClient({ initialData }: { initialData: LabTestInitialData
             <PrintableLabTestHandover
               items={selectedItems}
               docNumber={printDocNumber}
-              printedAtLabel={printDateLabel}
               giverName={printGiver}
               recipientName={printRecipient}
               receiptNote={printGeneralNote}

@@ -5,7 +5,6 @@ import type { LabTestRecord } from "@/app/actions/lab-test"
 export interface PrintableLabTestHandoverProps {
   items: LabTestRecord[]
   docNumber: string
-  printedAtLabel: string
   giverName: string
   recipientName: string
   receiptNote?: string
@@ -80,7 +79,6 @@ function buildItemRemark(item: LabTestRecord): string {
 export function PrintableLabTestHandover({
   items,
   docNumber,
-  printedAtLabel,
   giverName,
   recipientName,
   receiptNote,
@@ -131,10 +129,6 @@ export function PrintableLabTestHandover({
           <div className="flex">
             <span className="w-36 font-semibold shrink-0">No. Dokumen</span>
             <span>: {docNumber}</span>
-          </div>
-          <div className="flex">
-            <span className="w-36 font-semibold shrink-0">Tanggal Cetak</span>
-            <span>: {printedAtLabel}</span>
           </div>
           <div className="flex">
             <span className="w-36 font-semibold shrink-0">Tgl Serah (Dev → CE)</span>
@@ -233,14 +227,12 @@ export function PrintableLabTestHandover({
           <p className="font-semibold underline break-words">
             ({giverName.trim() || "........................"})
           </p>
-          <p className="mt-1 text-[11px]">Tgl: .....................</p>
         </div>
         <div>
           <p className="font-medium mb-14">Diterima Oleh (CE),</p>
           <p className="font-semibold underline break-words">
             ({recipientName.trim() || "........................"})
           </p>
-          <p className="mt-1 text-[11px]">Tgl: .....................</p>
         </div>
         <div>
           <p className="font-medium mb-14">Diterima Oleh (Tim Lab),</p>
