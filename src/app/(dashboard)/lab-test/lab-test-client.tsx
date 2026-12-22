@@ -1,6 +1,7 @@
 "use client"
 
-import { useCallback, useMemo, useRef, useState, useTransition } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react"
+import { createPortal } from "react-dom"
 import { toast } from "sonner"
 import {
   FlaskConical,
@@ -24,7 +25,9 @@ import {
   Calendar,
   User,
   ArrowUpDown,
+  Printer,
 } from "lucide-react"
+import { PrintableLabTestHandover } from "@/components/lab-test/printable-lab-test-handover"
 import {
   getLabTestDataAction,
   getLabTestModelSuggestionsAction,
@@ -415,8 +418,21 @@ export function LabTestClient({ initialData }: { initialData: LabTestInitialData
   const [historySearch, setHistorySearch] = useState("")
   const [historyActionFilter, setHistoryActionFilter] = useState("ALL")
 
-  // Bulk Selection for Handover (Team Bottom)
+  // Bulk Selection for Print Nota & Retest Handover
   const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [mounted, setMounted] = useState(false)
+
+  // Print Nota Serah Terima Preview Modal State
+  const [isPrintPreviewOpen, setIsPrintPreviewOpen] = useState(false)
+  const [printDocNumber, setPrintDocNumber] = useState("")
+  const [printDateLabel, setPrintDateLabel] = useState("")
+  const [printGiver, setPrintGiver] = useState("")
+  const [printRecipient, setPrintRecipient] = useState("")
+  const [printGeneralNote, setPrintGeneralNote] = useState("")
+
+  useEffect(() => {
+    setMounted(true)
+  }, [])
 
   // Create Dialog State
   const [isCreateOpen, setIsCreateOpen] = useState(false)
@@ -533,18 +549,86 @@ export function LabTestClient({ initialData }: { initialData: LabTestInitialData
     return sortLabTestItems(filtered, sortBy)
   }, [items, searchQuery, stageFilter, statusFilter, sortBy])
 
-  // Eligible items for Retest handover from Dev to CE
-  const eligibleFilteredIds = useMemo(
-    () =>
-      filteredItems
-        .filter((i) => i.resultStatus === "RETEST")
-        .map((i) => i.id),
+  // Selection helpers (all filtered rows can be checked for Print Nota)
+  const filteredIds = useMemo(
+    () => filteredItems.map((i) => i.id),
     [filteredItems]
   )
 
-  const allEligibleSelected =
-    eligibleFilteredIds.length > 0 &&
-    eligibleFilteredIds.every((id) => selectedIds.includes(id))
+  const selectedItems = useMemo(
+    () => items.filter((i) => selectedIds.includes(i.id)),
+    [items, selectedIds]
+  )
+
+  const selectedRetestItems = useMemo(
+    () => selectedItems.filter((i) => i.resultStatus === "RETEST"),
+    [selectedItems]
+  )
+
+  const allFilteredSelected =
+    filteredIds.length > 0 && filteredIds.every((id) => selectedIds.includes(id))
+
+  const toggleSelectItem = (id: string, checked: boolean) => {
+    setSelectedIds((prev) => {
+      if (checked) {
+        return prev.includes(id) ? prev : [...prev, id]
+      }
+      return prev.filter((itemId) => itemId !== id)
+    })
+  }
+
+  const toggleSelectAllFiltered = (checked: boolean) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (checked) {
+        for (const id of filteredIds) next.add(id)
+      } else {
+        for (const id of filteredIds) next.delete(id)
+      }
+      return Array.from(next)
+    })
+  }
+
+  const openPrintNotaModal = () => {
+    if (selectedItems.length === 0) {
+      toast.info("Pilih minimal 1 data dengan mencentang kotak di sebelah kiri terlebih dahulu.")
+      return
+    }
+    const now = new Date()
+    const wibDateCompact = now
+      .toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" })
+      .replace(/-/g, "")
+    const wibTimeCompact = now
+      .toLocaleTimeString("en-GB", {
+        timeZone: "Asia/Jakarta",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      })
+      .replace(":", "")
+    setPrintDocNumber(`NST-LAB-${wibDateCompact}-${wibTimeCompact}`)
+    setPrintDateLabel(formatWibDateTimeShort(now.toISOString()))
+
+    const uniqueGivers = Array.from(
+      new Set(selectedItems.map((i) => (i.submittedByName || "").trim()).filter(Boolean))
+    )
+    setPrintGiver(
+      uniqueGivers.length > 0 ? uniqueGivers.join(", ") : capabilities?.actorName || ""
+    )
+
+    const uniqueRecipients = Array.from(
+      new Set(selectedItems.map((i) => (i.recipient || "").trim()).filter(Boolean))
+    )
+    setPrintRecipient(uniqueRecipients.join(", "))
+    setPrintGeneralNote("")
+    setIsPrintPreviewOpen(true)
+  }
+
+  const handleTriggerPrint = () => {
+    if (typeof window !== "undefined") {
+      window.print()
+    }
+  }
 
   // Filtered Global History
   const filteredHistories = useMemo(() => {
@@ -1005,7 +1089,6 @@ export function LabTestClient({ initialData }: { initialData: LabTestInitialData
   const canManage = Boolean(capabilities?.canManage)
   const canUpdateResult = Boolean(capabilities?.canUpdateResult)
   const isSuperAdmin = Boolean(capabilities?.isSuperAdmin)
-  const showSelectionCol = canManage && eligibleFilteredIds.length > 0
   const totalFilteredQty = filteredItems.reduce((sum, i) => sum + (i.qty || 1), 0)
 
   return (
@@ -1248,24 +1331,71 @@ export function LabTestClient({ initialData }: { initialData: LabTestInitialData
               </Select>
             </div>
 
-            {canManage && selectedIds.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {selectedItems.length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setSelectedIds([])}
+                  className="h-9 px-2 text-xs text-muted-foreground hover:text-foreground gap-1"
+                  title="Batalkan semua centang"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Reset Pilihan
+                </Button>
+              )}
               <Button
+                type="button"
                 size="sm"
-                onClick={() =>
-                  openHandoverModal(items.filter((i) => selectedIds.includes(i.id)))
-                }
-                className="gap-1.5 bg-blue-600 hover:bg-blue-700 text-white shrink-0"
+                variant={selectedItems.length > 0 ? "default" : "outline"}
+                onClick={openPrintNotaModal}
+                className={`h-9 gap-1.5 shrink-0 ${
+                  selectedItems.length > 0
+                    ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                    : ""
+                }`}
               >
-                <Send className="w-4 h-4" />
-                Serahkan Retest ke CE ({selectedIds.length})
+                <Printer className="w-4 h-4" />
+                {selectedItems.length > 0
+                  ? `Print Nota (${selectedItems.length})`
+                  : "Print Nota"}
               </Button>
-            )}
+              {canManage && selectedRetestItems.length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => openHandoverModal(selectedRetestItems)}
+                  className="h-9 gap-1.5 bg-blue-600 hover:bg-blue-700 text-white shrink-0"
+                >
+                  <Send className="w-4 h-4" />
+                  Serahkan Retest ke CE ({selectedRetestItems.length})
+                </Button>
+              )}
+            </div>
           </div>
 
           {/* Tracking Table (Mobile Card View + Desktop Table) */}
           <div className="rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-gray-800 shadow-xs overflow-hidden">
             {/* Mobile Cards (< md) */}
             <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+              {filteredItems.length > 0 && (
+                <div className="px-3.5 py-2.5 bg-slate-50/90 dark:bg-gray-900/60 flex items-center justify-between gap-2 text-xs">
+                  <label className="inline-flex items-center gap-2 font-medium text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+                    <Checkbox
+                      checked={allFilteredSelected}
+                      onCheckedChange={(checked) => toggleSelectAllFiltered(Boolean(checked))}
+                      aria-label="Pilih semua data yang tampil"
+                    />
+                    <span>Pilih semua ({filteredItems.length})</span>
+                  </label>
+                  {selectedItems.length > 0 && (
+                    <span className="font-semibold text-indigo-700 dark:text-indigo-300">
+                      {selectedItems.length} dipilih
+                    </span>
+                  )}
+                </div>
+              )}
               {filteredItems.length === 0 ? (
                 <div className="p-8 text-center flex flex-col items-center justify-center gap-2 text-muted-foreground">
                   <FlaskConical className="w-8 h-8 text-slate-300 dark:text-slate-600" />
@@ -1286,23 +1416,22 @@ export function LabTestClient({ initialData }: { initialData: LabTestInitialData
                   const rowAccentClass = getRowAccentClass(item.resultStatus)
 
                   return (
-                    <div key={`m-${item.id}`} className={`p-3.5 space-y-3 ${rowAccentClass}`}>
+                    <div
+                      key={`m-${item.id}`}
+                      className={`p-3.5 space-y-3 ${rowAccentClass} ${
+                        isChecked ? "bg-indigo-50/40 dark:bg-indigo-950/25" : ""
+                      }`}
+                    >
                       <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-start gap-2 min-w-0">
-                          {showSelectionCol && isEligibleForHandover && (
-                            <Checkbox
-                              checked={isChecked}
-                              onCheckedChange={(checked) => {
-                                if (checked) {
-                                  setSelectedIds((prev) => [...prev, item.id])
-                                } else {
-                                  setSelectedIds((prev) => prev.filter((id) => id !== item.id))
-                                }
-                              }}
-                              aria-label={`Pilih ${item.model} ${item.size}`}
-                              className="mt-1 shrink-0"
-                            />
-                          )}
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <Checkbox
+                            checked={isChecked}
+                            onCheckedChange={(checked) =>
+                              toggleSelectItem(item.id, Boolean(checked))
+                            }
+                            aria-label={`Pilih ${item.model} ${item.size}`}
+                            className="mt-1 shrink-0"
+                          />
                           <div className="min-w-0 space-y-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase break-words">
@@ -1523,22 +1652,16 @@ export function LabTestClient({ initialData }: { initialData: LabTestInitialData
               <Table>
                 <TableHeader className="bg-slate-50/90 dark:bg-gray-900/70 border-b border-slate-200 dark:border-slate-700">
                   <TableRow className="hover:bg-transparent">
-                    {showSelectionCol && (
-                      <TableHead className="w-[44px] text-center py-3 px-3">
-                        <Checkbox
-                          checked={allEligibleSelected}
-                          disabled={eligibleFilteredIds.length === 0}
-                          onCheckedChange={(checked) => {
-                            if (checked) {
-                              setSelectedIds(eligibleFilteredIds)
-                            } else {
-                              setSelectedIds([])
-                            }
-                          }}
-                          aria-label="Pilih semua yang siap diserahkan"
-                        />
-                      </TableHead>
-                    )}
+                    <TableHead className="w-[44px] text-center py-3 px-3">
+                      <Checkbox
+                        checked={allFilteredSelected}
+                        disabled={filteredIds.length === 0}
+                        onCheckedChange={(checked) =>
+                          toggleSelectAllFiltered(Boolean(checked))
+                        }
+                        aria-label="Pilih semua data yang tampil"
+                      />
+                    </TableHead>
                     <TableHead className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 h-10 px-4">
                       Model &amp; Sampel
                     </TableHead>
@@ -1560,7 +1683,7 @@ export function LabTestClient({ initialData }: { initialData: LabTestInitialData
                   {filteredItems.length === 0 ? (
                     <TableRow className="hover:bg-transparent">
                       <TableCell
-                        colSpan={showSelectionCol ? 6 : 5}
+                        colSpan={6}
                         className="h-40 text-center whitespace-normal"
                       >
                         <div className="flex flex-col items-center justify-center gap-2 text-muted-foreground">
@@ -1586,29 +1709,19 @@ export function LabTestClient({ initialData }: { initialData: LabTestInitialData
                       return (
                         <TableRow
                           key={item.id}
-                          className={`transition-colors ${rowAccentClass}`}
+                          className={`transition-colors ${rowAccentClass} ${
+                            isChecked ? "bg-indigo-50/40 dark:bg-indigo-950/25" : ""
+                          }`}
                         >
-                          {showSelectionCol && (
-                            <TableCell className="align-top text-center py-3.5 px-3">
-                              {isEligibleForHandover ? (
-                                <Checkbox
-                                  checked={isChecked}
-                                  onCheckedChange={(checked) => {
-                                    if (checked) {
-                                      setSelectedIds((prev) => [...prev, item.id])
-                                    } else {
-                                      setSelectedIds((prev) =>
-                                        prev.filter((id) => id !== item.id)
-                                      )
-                                    }
-                                  }}
-                                  aria-label={`Pilih ${item.model} ${item.size}`}
-                                />
-                              ) : (
-                                <span className="text-slate-300 dark:text-slate-600">-</span>
-                              )}
-                            </TableCell>
-                          )}
+                          <TableCell className="align-top text-center py-3.5 px-3">
+                            <Checkbox
+                              checked={isChecked}
+                              onCheckedChange={(checked) =>
+                                toggleSelectItem(item.id, Boolean(checked))
+                              }
+                              aria-label={`Pilih ${item.model} ${item.size}`}
+                            />
+                          </TableCell>
 
                           {/* COL 1: MODEL & SAMPEL */}
                           <TableCell className="align-top py-3.5 px-4 min-w-[215px] whitespace-normal break-words">
@@ -3266,6 +3379,110 @@ export function LabTestClient({ initialData }: { initialData: LabTestInitialData
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* DIALOG 7: PREVIEW & PRINT NOTA SERAH TERIMA */}
+      <Dialog
+        open={isPrintPreviewOpen}
+        onOpenChange={setIsPrintPreviewOpen}
+      >
+        <DialogContent className="sm:max-w-4xl max-h-[92vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Printer className="w-5 h-5 text-emerald-600" />
+              Preview Nota Serah Terima Lab Test ({selectedItems.length} Item)
+            </DialogTitle>
+            <DialogDescription>
+              Periksa atau sesuaikan nama pemberi, penerima, dan catatan tambahan sebelum mencetak. Hanya item yang dicentang yang akan ikut tercetak.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-lg border bg-slate-50/70 dark:bg-gray-900/50">
+            <div className="space-y-1">
+              <Label htmlFor="print-giver" className="text-xs font-semibold">
+                Pemberi (Development)
+              </Label>
+              <Input
+                id="print-giver"
+                value={printGiver}
+                onChange={(e) => setPrintGiver(e.target.value)}
+                placeholder="Nama pemberi..."
+                className="h-9 bg-white dark:bg-gray-800 text-sm"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="print-recipient" className="text-xs font-semibold">
+                Penerima (CE)
+              </Label>
+              <Input
+                id="print-recipient"
+                value={printRecipient}
+                onChange={(e) => setPrintRecipient(e.target.value)}
+                placeholder="Nama penerima (CE)..."
+                className="h-9 bg-white dark:bg-gray-800 text-sm"
+              />
+            </div>
+            <div className="space-y-1 sm:col-span-2">
+              <Label htmlFor="print-note" className="text-xs font-semibold">
+                Catatan Tambahan Nota (Opsional)
+              </Label>
+              <Textarea
+                id="print-note"
+                value={printGeneralNote}
+                onChange={(e) => setPrintGeneralNote(e.target.value)}
+                placeholder="Contoh: Mohon segera diproses uji lab sesuai jadwal..."
+                rows={2}
+                className="bg-white dark:bg-gray-800 text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="border rounded-lg bg-white overflow-x-auto shadow-inner">
+            <PrintableLabTestHandover
+              items={selectedItems}
+              docNumber={printDocNumber}
+              printedAtLabel={printDateLabel}
+              giverName={printGiver}
+              recipientName={printRecipient}
+              receiptNote={printGeneralNote}
+            />
+          </div>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setIsPrintPreviewOpen(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              onClick={handleTriggerPrint}
+              className="gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
+            >
+              <Printer className="w-4 h-4" />
+              Cetak / Print Nota ({selectedItems.length} Item)
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {mounted &&
+        isPrintPreviewOpen &&
+        selectedItems.length > 0 &&
+        createPortal(
+          <div className="print-container hidden print:flex flex-col items-center justify-start w-full bg-white">
+            <PrintableLabTestHandover
+              items={selectedItems}
+              docNumber={printDocNumber}
+              printedAtLabel={printDateLabel}
+              giverName={printGiver}
+              recipientName={printRecipient}
+              receiptNote={printGeneralNote}
+            />
+          </div>,
+          document.body
+        )}
     </div>
   )
 }
