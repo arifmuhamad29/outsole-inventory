@@ -66,21 +66,6 @@ function getRoundLabel(round: number): string {
   return `Retest #${round - 1}`
 }
 
-function getStatusLabel(status: string | null | undefined): string {
-  switch (status) {
-    case "PENDING":
-      return "Di CE (Belum ke Lab)"
-    case "ON_TEST":
-      return "On Test (Di Lab)"
-    case "RETEST":
-      return "RETEST"
-    case "PASS":
-      return "PASS"
-    default:
-      return status || "-"
-  }
-}
-
 function buildItemRemark(item: LabTestRecord): string {
   const parts: string[] = []
   if (item.handoverNote?.trim()) {
@@ -190,7 +175,7 @@ export function PrintableLabTestHandover({
             <th className="border border-black px-2 py-2 w-20 text-center">Stage</th>
             <th className="border border-black px-2 py-2 w-14 text-center">Size</th>
             <th className="border border-black px-2 py-2 w-14 text-center">Qty</th>
-            <th className="border border-black px-2 py-2 w-28 text-left">Ronde &amp; Status</th>
+            <th className="border border-black px-2 py-2 w-24 text-center">Ronde</th>
             <th className="border border-black px-2 py-2 w-28 text-left">Tgl Serah / Lab</th>
             <th className="border border-black px-2 py-2 text-left">Remark / Catatan</th>
           </tr>
@@ -213,9 +198,8 @@ export function PrintableLabTestHandover({
               <td className="border border-black px-2 py-1.5 text-center font-mono font-semibold align-top">
                 {item.qty}
               </td>
-              <td className="border border-black px-2 py-1.5 align-top leading-snug">
-                <div className="font-semibold">{getRoundLabel(item.currentRound)}</div>
-                <div className="text-[11px]">{getStatusLabel(item.resultStatus)}</div>
+              <td className="border border-black px-2 py-1.5 text-center font-semibold align-top">
+                {getRoundLabel(item.currentRound)}
               </td>
               <td className="border border-black px-2 py-1.5 align-top leading-snug">
                 <div>Serah: {formatDateWib(item.submittedAt || item.createdAt)}</div>
