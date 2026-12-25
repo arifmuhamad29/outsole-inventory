@@ -1,11 +1,11 @@
 "use client"
 
-import { useState, useRef, useEffect } from "react"
+import { useState, useRef, useEffect, useMemo } from "react"
 import { useForm } from "react-hook-form"
 import { format } from "date-fns"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
-import { Trash2, Send, Package, Camera, CheckCircle2, XCircle, Search } from "lucide-react"
+import { Trash2, Send, Package, Camera, Search } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Button } from "@/components/ui/button"
@@ -42,6 +42,15 @@ export function OutsoleHandoverForm({ outsoles = [] }: { outsoles?: OutsoleItem[
   const { data: session } = useSession()
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [scannedItems, setScannedItems] = useState<ScannedHandoverItem[]>([])
+  const [liveStockMap, setLiveStockMap] = useState<Record<string, number>>({})
+
+  const cartQtyByOutsoleId = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const item of scannedItems) {
+      map.set(item.outsoleId, (map.get(item.outsoleId) ?? 0) + item.qty)
+    }
+    return map
+  }, [scannedItems])
   
   // Scanner state
   const [inputValue, setInputValue] = useState("")
@@ -109,19 +118,23 @@ export function OutsoleHandoverForm({ outsoles = [] }: { outsoles?: OutsoleItem[
       
       if (data.success && data.data) {
         const outsole = data.data
-        
+        setLiveStockMap((prev) => ({ ...prev, [outsole.id]: outsole.stock }))
+
         // Check if adding this quantity exceeds available stock
         const existingItemIndex = scannedItems.findIndex(item => item.outsoleId === outsole.id)
-        const currentQtyInCart = existingItemIndex >= 0 ? scannedItems[existingItemIndex].qty : 0
+        const currentQtyInCart = cartQtyByOutsoleId.get(outsole.id) ?? 0
+        const remainingBeforeAdd = Math.max(0, outsole.stock - currentQtyInCart)
         const newTotalQty = currentQtyInCart + quantity
-        
+
         if (newTotalQty > outsole.stock) {
-          toast.error(`Gagal: Stok tidak cukup`, { description: `Stok tersisa untuk ${outsole.size} hanya ${outsole.stock}.`})
+          toast.error(`Gagal: Stok tidak cukup`, {
+            description: `Sisa stok tersedia untuk ${outsole.size} tinggal ${remainingBeforeAdd}${currentQtyInCart > 0 ? ` (${currentQtyInCart} sudah di keranjang)` : ""}.`
+          })
         } else {
           // Add or update cart
           if (existingItemIndex >= 0) {
             const newItems = [...scannedItems]
-            newItems[existingItemIndex].qty = newTotalQty
+            newItems[existingItemIndex] = { ...newItems[existingItemIndex], qty: newTotalQty }
             setScannedItems(newItems)
           } else {
             setScannedItems(prev => [{
@@ -139,9 +152,15 @@ export function OutsoleHandoverForm({ outsoles = [] }: { outsoles?: OutsoleItem[
           toast.success(`Berhasil ditambahkan (${outsole.size})`)
         }
       } else {
+        if (typeof data.message === "string" && data.message.includes("Stok habis (0)")) {
+          const matched = outsoles.find(o => o.qrCode.trim().toLowerCase() === qrCode.toLowerCase())
+          if (matched) {
+            setLiveStockMap((prev) => ({ ...prev, [matched.id]: 0 }))
+          }
+        }
         toast.error("Gagal scan", { description: data.message })
       }
-    } catch (error) {
+    } catch {
       toast.error("Error", { description: "Gagal memproses QR Code" })
     } finally {
       setInputValue("")
@@ -195,7 +214,7 @@ export function OutsoleHandoverForm({ outsoles = [] }: { outsoles?: OutsoleItem[
         toast.error("Gagal", { description: res.message })
         setIsSubmitting(false)
       }
-    } catch (error) {
+    } catch {
       toast.error("Error", { description: "Terjadi kesalahan sistem saat menyimpan handover" })
       setIsSubmitting(false)
     }
@@ -254,6 +273,9 @@ export function OutsoleHandoverForm({ outsoles = [] }: { outsoles?: OutsoleItem[
                   <CommandGroup>
                     {outsoles.map((o) => {
                       const articleDisplay = o.article + (o.component && o.component !== "-" ? ` - ${o.component}` : "")
+                      const baseStock = liveStockMap[o.id] ?? o.stock
+                      const inCartQty = cartQtyByOutsoleId.get(o.id) ?? 0
+                      const remainingStock = Math.max(0, baseStock - inCartQty)
                       return (
                         <CommandItem
                           key={o.id}
@@ -268,9 +290,24 @@ export function OutsoleHandoverForm({ outsoles = [] }: { outsoles?: OutsoleItem[
                           }}
                         >
                           <div className="flex flex-col gap-1 w-full">
-                            <div className="flex justify-between items-center w-full">
+                            <div className="flex justify-between items-center w-full gap-2">
                               <span className="font-semibold text-sm">[{o.qrCode}] {o.model}</span>
-                              <span className="text-xs bg-slate-100 dark:bg-slate-800 px-2 py-1 rounded">Stock: {o.stock}</span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {inCartQty > 0 && (
+                                  <span className="text-[11px] bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400 px-1.5 py-0.5 rounded font-medium">
+                                    Keranjang: {inCartQty}
+                                  </span>
+                                )}
+                                <span
+                                  className={`text-xs px-2 py-0.5 rounded font-medium ${
+                                    remainingStock === 0
+                                      ? "bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-400"
+                                      : "bg-slate-100 dark:bg-slate-800"
+                                  }`}
+                                >
+                                  Stock: {remainingStock}
+                                </span>
+                              </div>
                             </div>
                             <span className="text-xs text-muted-foreground">{articleDisplay}, {o.color}, Size: {o.size}</span>
                           </div>

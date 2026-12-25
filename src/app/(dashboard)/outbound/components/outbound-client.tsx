@@ -33,6 +33,7 @@ export function OutboundClient({ outsoles }: { outsoles: Outsole[] }) {
   const [scanQty, setScanQty] = useState<number>(1)
   const [isProcessing, setIsProcessing] = useState(false)
   const [history, setHistory] = useState<ScanResult[]>([])
+  const [liveStockMap, setLiveStockMap] = useState<Record<string, number>>({})
   const [isCameraOpen, setIsCameraOpen] = useState(false)
   
   const [comboboxOpen, setComboboxOpen] = useState(false)
@@ -76,7 +77,11 @@ export function OutboundClient({ outsoles }: { outsoles: Outsole[] }) {
       })
       
       const data = await res.json()
-      
+
+      if (data.success && data.data?.id && typeof data.data?.stock === "number") {
+        setLiveStockMap((prev) => ({ ...prev, [data.data.id]: data.data.stock }))
+      }
+
       setHistory(prev => [{
         qrCode,
         status: (data.success ? "success" : "error") as "success" | "error",
@@ -140,6 +145,7 @@ export function OutboundClient({ outsoles }: { outsoles: Outsole[] }) {
                 <CommandGroup>
                   {outsoles.map((o) => {
                     const articleDisplay = o.article + (o.component && o.component !== "-" ? ` - ${o.component}` : "")
+                    const displayStock = liveStockMap[o.id] ?? o.stock
                     return (
                       <CommandItem
                         key={o.id}
@@ -154,9 +160,17 @@ export function OutboundClient({ outsoles }: { outsoles: Outsole[] }) {
                         }}
                       >
                         <div className="flex flex-col gap-1 w-full">
-                          <div className="flex justify-between items-center w-full">
+                          <div className="flex justify-between items-center w-full gap-2">
                             <span className="font-semibold text-sm">[{o.qrCode}] {o.model}</span>
-                            <span className="text-xs bg-slate-100 dark:bg-slate-800 px-2 py-1 rounded">Stock: {o.stock}</span>
+                            <span
+                              className={`text-xs px-2 py-0.5 rounded font-medium shrink-0 ${
+                                displayStock === 0
+                                  ? "bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-400"
+                                  : "bg-slate-100 dark:bg-slate-800"
+                              }`}
+                            >
+                              Stock: {displayStock}
+                            </span>
                           </div>
                           <span className="text-xs text-muted-foreground">{articleDisplay}, {o.color}, Size: {o.size}</span>
                         </div>
